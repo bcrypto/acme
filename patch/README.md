@@ -7,6 +7,7 @@ python3 -m venv env
 ```
 Prerequisites:
 ```
+sudo apt install python3-dev
 echo "BEE2EVP_PATH=../path/to/bee2evp" > .env
 ```
 

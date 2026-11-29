@@ -1,0 +1,266 @@
+diff --git a/jwcrypto/jwa.py b/jwcrypto/jwa.py
+index d7d247f..a211186 100644
+--- a/jwcrypto/jwa.py
++++ b/jwcrypto/jwa.py
+@@ -1230,6 +1230,65 @@ class _A256Gcm(_AesGcm, JWAAlgorithm):
+     algorithm_use = 'enc'
+ 
+ 
++class _RawBign(_RawJWS):
++    """BIGN signature (STB 34.101.45) over an OKP key.
++
++    BIGNS128 is bign-with-hbelt, BIGNS192 is bign-with-bash384 and
++    BIGNS256 is bign-with-bash512. The curve name on the key matches
++    the JWA algorithm identifier.
++    """
++
++    _md = None
++
++    def _check_key(self, key):
++        if key.get('kty') != 'OKP':
++            raise InvalidJWEKeyType('OKP', key.get('kty'))
++        if key.get('crv') != self.name:
++            raise InvalidJWEKeyType(self.name, key.get('crv'))
++
++    def sign(self, key, payload):
++        self._check_key(key)
++        skey = key.get_op_key('sign')
++        return skey.sign(payload, md=self._md)
++
++    def verify(self, key, payload, signature):
++        self._check_key(key)
++        pkey = key.get_op_key('verify')
++        result = pkey.verify(signature, payload, self._md)
++        if result is False:
++            raise InvalidSignature('Signature verification failed')
++
++
++class _BIGNS128(_RawBign, JWAAlgorithm):
++
++    name = 'BIGNS128'
++    description = 'BIGN signature using bign-with-hbelt'
++    keysize = 128
++    algorithm_usage_location = 'alg'
++    algorithm_use = 'sig'
++    _md = 'belt-hash'
++
++
++class _BIGNS192(_RawBign, JWAAlgorithm):
++
++    name = 'BIGNS192'
++    description = 'BIGN signature using bign-with-bash384'
++    keysize = 192
++    algorithm_usage_location = 'alg'
++    algorithm_use = 'sig'
++    _md = 'bash384'
++
++
++class _BIGNS256(_RawBign, JWAAlgorithm):
++
++    name = 'BIGNS256'
++    description = 'BIGN signature using bign-with-bash512'
++    keysize = 256
++    algorithm_usage_location = 'alg'
++    algorithm_use = 'sig'
++    _md = 'bash512'
++
++
+ class _BP256R1(_RawEC, JWAAlgorithm):
+ 
+     name = "BP256R1"
+@@ -1331,6 +1390,9 @@ class JWA:
+         'ML-DSA-44': _MLDSA44,
+         'ML-DSA-65': _MLDSA65,
+         'ML-DSA-87': _MLDSA87,
++        'BIGNS128': _BIGNS128,
++        'BIGNS192': _BIGNS192,
++        'BIGNS256': _BIGNS256,
+     }
+ 
+     @classmethod
+diff --git a/jwcrypto/jwk.py b/jwcrypto/jwk.py
+index 45e80c0..568f46f 100644
+--- a/jwcrypto/jwk.py
++++ b/jwcrypto/jwk.py
+@@ -86,6 +86,159 @@ _OKP_CURVES_TABLE = {
+ }
+ 
+ 
++# STB 34.101.45. JWA names are BIGNS128/192/256 (bign-with-hbelt,
++# bign-with-bash384, bign-with-bash512). Private and public key lengths
++# are l/4 and l/2 octets for security level l.
++_BIGN_CURVE_SPECS = (
++    ('BIGNS128', 'bign-curve256v1', 'belt-hash', 32, 64),
++    ('BIGNS192', 'bign-curve384v1', 'bash384', 48, 96),
++    ('BIGNS256', 'bign-curve512v1', 'bash512', 64, 128),
++)
++
++
++def _register_okp_curve(name, pubkey, privkey):
++    curve = namedtuple(name, 'pubkey privkey')
++    _OKP_CURVES_TABLE[name] = curve(pubkey, privkey)
++
++
++try:
++    from cryptography.hazmat.primitives.asymmetric.provided import (
++        ProviderPrivateKey, ProviderPublicKey
++    )
++except ImportError:
++    ProviderPrivateKey = None
++    ProviderPublicKey = None
++
++
++if ProviderPrivateKey is not None:
++    class _BignPublicKey:
++        crv = None
++        openssl_curve = None
++        digest = None
++        pub_size = None
++
++        def __init__(self, key):
++            self._key = key
++
++        @classmethod
++        def from_public_bytes(cls, data):
++            if len(data) != cls.pub_size:
++                raise ValueError(
++                    'Invalid %s public key length' % cls.crv)
++            lib = default_backend()._lib
++            nid = lib.OBJ_txt2nid(cls.openssl_curve.encode('ascii'))
++            if nid == 0:
++                raise NotImplementedError(
++                    '%s requires the bee2evp OpenSSL engine' % cls.crv)
++            return cls(ProviderPublicKey.from_public_bytes(data, nid))
++
++        def public_bytes(self, encoding, format):
++            if (encoding == serialization.Encoding.Raw and
++                    format == serialization.PublicFormat.Raw):
++                return self._key.get_raw_public_key()
++            return self._key.public_bytes(encoding, format)
++
++        def verify(self, signature, data, md=None):
++            if md is None:
++                md = self.digest
++            return self._key.verify(signature, data, md)
++
++    class _BignPrivateKey:
++        crv = None
++        openssl_curve = None
++        digest = None
++        priv_size = None
++        public_key_cls = None
++
++        def __init__(self, key, priv):
++            self._key = key
++            self._priv = priv
++
++        @classmethod
++        def generate(cls):
++            last_error = None
++            for _ in range(8):
++                priv = os.urandom(cls.priv_size)
++                try:
++                    key = ProviderPrivateKey.from_private_bytes(
++                        priv, cls.openssl_curve)
++                    return cls(key, priv)
++                except ValueError as exc:
++                    last_error = exc
++            raise ValueError(
++                'Failed to generate %s private key' % cls.crv
++            ) from last_error
++
++        @classmethod
++        def from_private_bytes(cls, data):
++            if len(data) != cls.priv_size:
++                raise ValueError(
++                    'Invalid %s private key length' % cls.crv)
++            key = ProviderPrivateKey.from_private_bytes(
++                data, cls.openssl_curve)
++            return cls(key, data)
++
++        def private_bytes(self, encoding, format, encryption_algorithm):
++            if (encoding == serialization.Encoding.Raw and
++                    format == serialization.PrivateFormat.Raw):
++                if not isinstance(encryption_algorithm,
++                                  serialization.NoEncryption):
++                    raise ValueError('Raw private key cannot be encrypted')
++                return self._priv
++            return self._key.private_bytes(
++                encoding, format, encryption_algorithm)
++
++        def public_key(self):
++            return self.public_key_cls(self._key.public_key())
++
++        def sign(self, data, md=None):
++            if md is None:
++                md = self.digest
++            return self._key.sign(data, md=md)
++
++    def _bign_curve_classes(crv, openssl_curve, digest, priv_size, pub_size):
++        class Public(_BignPublicKey):
++            pass
++
++        class Private(_BignPrivateKey):
++            pass
++
++        Public.crv = crv
++        Public.openssl_curve = openssl_curve
++        Public.digest = digest
++        Public.pub_size = pub_size
++        Private.crv = crv
++        Private.openssl_curve = openssl_curve
++        Private.digest = digest
++        Private.priv_size = priv_size
++        Private.public_key_cls = Public
++        return Public, Private
++
++    _bign_ready = False
++    try:
++        ProviderPrivateKey.from_private_bytes(
++            b'\x01' + (b'\x00' * 31), 'bign-curve256v1')
++        _bign_ready = True
++    except Exception:  # pylint: disable=broad-except
++        _bign_ready = False
++
++    for _crv, _openssl_curve, _digest, _priv_size, _pub_size in (
++            _BIGN_CURVE_SPECS):
++        _pub, _priv = _bign_curve_classes(
++            _crv, _openssl_curve, _digest, _priv_size, _pub_size)
++        _register_okp_curve(_crv, _pub, _priv)
++        if _bign_ready:
++            ImplementedOkpCurves.append(_crv)
++    del _crv, _openssl_curve, _digest, _priv_size, _pub_size
++    del _pub, _priv, _bign_ready
++else:
++    for _crv, _openssl_curve, _digest, _priv_size, _pub_size in (
++            _BIGN_CURVE_SPECS):
++        _register_okp_curve(
++            _crv, UnimplementedOKPCurveKey, UnimplementedOKPCurveKey)
++    del _crv, _openssl_curve, _digest, _priv_size, _pub_size
++
++
+ class UnimplementedAKPAlgorithm:
+     @classmethod
+     def generate(cls):
+@@ -387,7 +540,8 @@ class JWK(dict):
+          * oct: size(int)
+          * RSA: public_exponent(int), size(int)
+          * EC: crv(str) (one of P-256, P-384, P-521, secp256k1)
+-         * OKP: crv(str) (one of Ed25519, Ed448, X25519, X448)
++         * OKP: crv(str) (one of Ed25519, Ed448, X25519, X448,
++           BIGNS128, BIGNS192, BIGNS256)
+ 
+         Deprecated:
+         Alternatively if the 'generate' parameter is provided with a
+diff --git a/jwcrypto/jws.py b/jwcrypto/jws.py
+index d36e059..414195a 100644
+--- a/jwcrypto/jws.py
++++ b/jwcrypto/jws.py
+@@ -41,6 +41,7 @@ default_allowed_algs = [
+     'PS256', 'PS384', 'PS512',
+     'EdDSA', 'ES256K', 'Ed25519',
+     'Ed448',
++    'BIGNS128', 'BIGNS192', 'BIGNS256',
+ ]
+ """Default allowed algorithms"""
+ # ML-DSA algorithms depend on pyca cryptography availability
