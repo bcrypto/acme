@@ -1,0 +1,318 @@
+diff --git a/src/josepy/__init__.py b/src/josepy/__init__.py
+index 0a553342..f9ce243d 100644
+--- a/src/josepy/__init__.py
++++ b/src/josepy/__init__.py
+@@ -62,13 +62,17 @@ from josepy.jwa import (
+     RS256,
+     RS384,
+     RS512,
++    BIGNS128,
++    BIGNS192,
++    BIGNS256,
+     JWASignature,
+ )
+-from josepy.jwk import JWK, JWKEC, JWKRSA, JWKOct
++from josepy.jwk import JWK, JWKEC, JWKRSA, JWKOct, JWKBIGN
+ from josepy.jws import JWS, Header, Signature
+ from josepy.util import (
+     ComparableECKey,
+     ComparableKey,
+     ComparableRSAKey,
++    ComparableBignKey,
+     ImmutableMap,
+ )
+diff --git a/src/josepy/jwa.py b/src/josepy/jwa.py
+index 70f387c2..b4af6caa 100644
+--- a/src/josepy/jwa.py
++++ b/src/josepy/jwa.py
+@@ -4,6 +4,7 @@ https://tools.ietf.org/html/draft-ietf-jose-json-web-algorithms-40
+ 
+ """
+ 
++from cryptography.hazmat.primitives.asymmetric.provided import ProviderPublicKey
+ import abc
+ import logging
+ from collections.abc import Hashable
+@@ -12,7 +13,7 @@ from typing import Any, Callable, Dict
+ import cryptography.exceptions
+ from cryptography.hazmat.backends import default_backend
+ from cryptography.hazmat.primitives import hashes, hmac
+-from cryptography.hazmat.primitives.asymmetric import ec, padding, rsa
++from cryptography.hazmat.primitives.asymmetric import ec, padding, rsa, provided
+ from cryptography.hazmat.primitives.asymmetric.utils import (
+     decode_dss_signature,
+     encode_dss_signature,
+@@ -187,6 +188,56 @@ class _JWAEC(JWASignature):
+             return True
+ 
+ 
++class _JWABIGN(JWASignature):
++    kty = jwk.JWKBIGN
++
++    def __init__(self, name: str, hash: str):
++        super().__init__(name)
++        self.hash = hash
++
++    def sign(self, key: provided.ProviderPrivateKey, msg: bytes) -> bytes:
++        """Sign the ``msg`` using ``key``."""
++        sig = self._sign(key, msg)
++        return sig
++
++    def _sign(self, key: provided.ProviderPrivateKey, msg: bytes) -> bytes:
++        try:
++            return key.sign(msg, self.hash)
++        except AttributeError as error:
++            logger.debug(error, exc_info=True)
++            raise errors.Error("Public key cannot be used for signing")
++        except ValueError as error:  # digest too large
++            logger.debug(error, exc_info=True)
++            raise errors.Error(str(error))
++
++    def sig_length(self):
++        if self.hash == "belt-hash":
++            return 48
++        elif self.hash == "bash384":
++            return 72
++        elif self.hash == "bash512":
++            return 96
++        error = "Unknown hash function"
++        logger.debug(error, exc_info=True)
++        raise errors.Error(str(error))
++
++    def verify(self, key: provided.ProviderPublicKey, msg: bytes, sig: bytes) -> bool:
++        """Verify the ``msg` and ``sig`` using ``key``."""
++        if len(sig) != self.sig_length():
++            return False
++
++        return self._verify(key, msg, sig)
++
++    def _verify(self, key: provided.ProviderPublicKey, msg: bytes, sig: bytes) -> bool:
++        try:
++            key.verify(sig, msg, self.hash)
++        except cryptography.exceptions.InvalidSignature as error:
++            logger.debug(error, exc_info=True)
++            return False
++        else:
++            return True
++
++
+ #: HMAC using SHA-256
+ HS256 = JWASignature.register(_JWAHS("HS256", hashes.SHA256))
+ #: HMAC using SHA-384
+@@ -214,3 +265,8 @@ ES256 = JWASignature.register(_JWAEC("ES256", hashes.SHA256))
+ ES384 = JWASignature.register(_JWAEC("ES384", hashes.SHA384))
+ #: ECDSA using P-521 and SHA-512
+ ES512 = JWASignature.register(_JWAEC("ES512", hashes.SHA512))
++
++#: BIGN using belt-hash, bash364 and bash512
++BIGNS128 = JWASignature.register(_JWABIGN("BIGNS128", "belt-hash"))
++BIGNS192 = JWASignature.register(_JWABIGN("BIGNS192", "bash384"))
++BIGNS256 = JWASignature.register(_JWABIGN("BIGNS256", "bash512"))
+diff --git a/src/josepy/jwk.py b/src/josepy/jwk.py
+index 0bed0b91..8032f068 100644
+--- a/src/josepy/jwk.py
++++ b/src/josepy/jwk.py
+@@ -19,7 +19,7 @@ from typing import (
+ import cryptography.exceptions
+ from cryptography.hazmat.backends import default_backend
+ from cryptography.hazmat.primitives import hashes, serialization
+-from cryptography.hazmat.primitives.asymmetric import ec, rsa
++from cryptography.hazmat.primitives.asymmetric import ec, rsa, provided
+ 
+ import josepy.util
+ from josepy import errors, json_util, util
+@@ -401,3 +401,121 @@ class JWKEC(JWK):
+         else:
+             key = self.key.public_numbers().public_key(default_backend())
+         return type(self)(key=key)
++
++
++@JWK.register
++class JWKBIGN(JWK):
++    """BIGNS128/BIGNS192/BIGNS256 JWK.
++
++    :ivar key: :class:`~cryptography.hazmat.primitives.asymmetric.provided.ProviderPrivateKey`
++        or :class:`~cryptography.hazmat.primitives.asymmetric.provided.ProviderPublicKey` wrapped
++        in :class:`~josepy.util.ComparableBignKey`
++
++    """
++
++    typ = "OKP"
++    __slots__ = ("key",)
++    cryptography_key_types = (provided.ProviderPublicKey, provided.ProviderPrivateKey)
++    required = ("crv", JWK.type_field_name, "x")
++    key: josepy.util.ComparableBignKey
++
++    def __init__(self, *args: Any, **kwargs: Any) -> None:
++        if "key" in kwargs and not isinstance(kwargs["key"], util.ComparableBignKey):
++            kwargs["key"] = util.ComparableBignKey(kwargs["key"])
++        super().__init__(*args, **kwargs)
++
++    @classmethod
++    def _encode_param(cls, data: int, length: int) -> str:
++        """Encode Base64urlUInt.
++        :type data: long
++        :type key_size: long
++        :rtype: unicode
++        """
++        return json_util.encode_b64jose(data.to_bytes(byteorder="big", length=length))
++
++    @classmethod
++    def _decode_param(cls, data: str, name: str, valid_length: int) -> int:
++        """Decode Base64urlUInt."""
++        try:
++            binary = json_util.decode_b64jose(data)
++            if len(binary) != valid_length:
++                raise errors.DeserializationError(
++                    f'Expected parameter "{name}" to be {valid_length} bytes '
++                    f"after base64-decoding; got {len(binary)} bytes instead"
++                )
++            return int.from_bytes(binary, byteorder="big")
++        except ValueError:  # invalid literal for long() with base 16
++            raise errors.DeserializationError()
++
++    @classmethod
++    def _curve_name_to_crv(cls, curve_name: str) -> str:
++        if curve_name == "bign-curve256v1":
++            return "BIGNS128"
++        if curve_name == "bign-curve384v1":
++            return "BIGNS192"
++        if curve_name == "bign-curve512v1":
++            return "BIGNS256"
++        raise errors.SerializationError()
++
++    @classmethod
++    def _crv_to_curve(cls, crv: str) -> str:
++        # crv is case-sensitive
++        if crv == "BIGNS128":
++            return "bign-curve256v1"
++        if crv == "BIGNS192":
++            return "bign-curve384v1"
++        if crv == "BIGNS256":
++            return "bign-curve512v1"
++        raise errors.DeserializationError()
++
++    @classmethod
++    def expected_length_for_curve(cls, curve_name: str) -> int:
++        if curve_name == "bign-curve256v1":
++            return 64
++        elif curve_name == "bign-curve384v1":
++            return 96
++        elif curve_name == "bign-curve512v1":
++            return 128
++        raise ValueError(f"Unexpected curve: {curve_name}")
++    
++    @classmethod
++    def key_length_to_curve(cls, len: int) -> str:
++        if len == 64:
++            return "bign-curve256v1"
++        if len == 96:
++            return "bign-curve384v1"
++        if len == 128:
++            return "bign-curve512v1"
++        raise ValueError(f"Unexpected length: {len}")
++
++    def fields_to_partial_json(self) -> Dict[str, Any]:
++        params = {}
++        if isinstance(self.key._wrapped, provided.ProviderPublicKey): 
++            pass
++        elif isinstance(self.key._wrapped, provided.ProviderPrivateKey):
++            pass
++        else:
++            raise errors.SerializationError(
++                "Supplied key is neither of type ProviderPrivateKey "
++                "nor ProviderPublicKey"
++            )
++        public = self.key.public_key()
++        pkey = public.get_raw_public_key()
++        curve = self.key_length_to_curve(len(pkey))
++        params["x"] = json_util.encode_b64jose(pkey)
++        params["crv"] = self._curve_name_to_crv(curve)
++        return params
++
++    @classmethod
++    def fields_from_json(cls, jobj: Mapping[str, Any]) -> "JWKBIGN":
++        curve = cls._crv_to_curve(jobj["crv"])
++        print(curve)
++
++        pkey = json_util.decode_b64jose(jobj["x"])
++        print(pkey.hex())
++        print(len(pkey))
++
++        return cls(key=provided.ProviderPublicKey.from_public_bytes_and_alg(pkey, curve))
++
++    def public_key(self) -> "JWKBIGN":
++        return type(self)(key=self.key.public_key())
+diff --git a/src/josepy/jws.py b/src/josepy/jws.py
+index a9a42aa9..1c41d953 100644
+--- a/src/josepy/jws.py
++++ b/src/josepy/jws.py
+@@ -249,6 +249,7 @@ class Signature(json_util.JSONObjectWithFields):
+         :param FrozenSet protect: List of headers to protect.
+ 
+         """
++        print(f"Key is {key}, alg.kty is {alg.kty}")
+         assert isinstance(key, alg.kty)
+ 
+         header_params = kwargs
+diff --git a/src/josepy/util.py b/src/josepy/util.py
+index 59c869ee..e4c677b6 100644
+--- a/src/josepy/util.py
++++ b/src/josepy/util.py
+@@ -7,7 +7,7 @@ from collections.abc import Hashable, Mapping
+ from types import ModuleType
+ from typing import Any, Callable, Iterator, List, Tuple, TypeVar, Union, cast
+ 
+-from cryptography.hazmat.primitives.asymmetric import ec, rsa
++from cryptography.hazmat.primitives.asymmetric import ec, rsa, provided
+ 
+ 
+ # Deprecated. Please use built-in decorators @classmethod and abc.abstractmethod together instead.
+@@ -31,6 +31,8 @@ class ComparableKey:
+             rsa.RSAPublicKeyWithSerialization,
+             ec.EllipticCurvePrivateKeyWithSerialization,
+             ec.EllipticCurvePublicKeyWithSerialization,
++            provided.ProviderPublicKey, 
++            provided.ProviderPrivateKey,
+         ],
+     ):
+         self._wrapped = wrapped
+@@ -58,7 +60,11 @@ class ComparableKey:
+         """Get wrapped public key."""
+         if isinstance(
+             self._wrapped,
+-            (rsa.RSAPublicKeyWithSerialization, ec.EllipticCurvePublicKeyWithSerialization),
++            (
++                rsa.RSAPublicKeyWithSerialization, 
++                ec.EllipticCurvePublicKeyWithSerialization,
++                provided.ProviderPublicKey,
++            ),
+         ):
+             return self
+ 
+@@ -111,6 +117,25 @@ class ComparableECKey(ComparableKey):
+ 
+         raise NotImplementedError()
+ 
++class ComparableBignKey(ComparableKey):
++    """Wrapper for ``cryptography`` EC keys.
++    Wraps around:, provided.ProviderPrivateKey
++    - :class:`~cryptography.hazmat.primitives.asymmetric.provided.ProviderPrivateKey`
++    - :class:`~cryptography.hazmat.primitives.asymmetric.provided.ProviderPublicKey`
++    """
++
++    def __hash__(self) -> int:
++        # public_numbers() hasn't got stable hash!
++        # https://github.com/pyca/cryptography/issues/2143
++        if isinstance(self._wrapped, provided.ProviderPrivateKey):
++            pub = self.public_key()
++            return hash((self.__class__, pub.get_raw_public_key()))
++        elif isinstance(self._wrapped, provided.ProviderPublicKey):
++            pub = self.public_numbers()
++            return hash((self.__class__, pub.get_raw_public_key()))
++
++        raise NotImplementedError()
++
+ 
+ GenericImmutableMap = TypeVar("GenericImmutableMap", bound="ImmutableMap")
+ 

@@ -1,0 +1,125 @@
+diff --git a/certbot/src/certbot/_internal/cli/__init__.py b/certbot/src/certbot/_internal/cli/__init__.py
+index 67932f526..e0b0cec8e 100644
+--- a/certbot/src/certbot/_internal/cli/__init__.py
++++ b/certbot/src/certbot/_internal/cli/__init__.py
+@@ -317,13 +317,16 @@ def prepare_and_parse_args(plugins: plugins_disco.PluginsRegistry, args: list[st
+         "security", "--rsa-key-size", type=int, metavar="N",
+         default=flag_default("rsa_key_size"), help=config_help("rsa_key_size"))
+     helpful.add(
+-        "security", "--key-type", choices=['rsa', 'ecdsa'], type=str,
++        "security", "--key-type", choices=['rsa', 'ecdsa', 'bign'], type=str,
+         default=flag_default("key_type"), help=config_help("key_type"))
+     helpful.add(
+         "security", "--elliptic-curve", type=str, choices=[
+             'secp256r1',
+             'secp384r1',
+             'secp521r1',
++            'bign-curve256v1',
++            'bign-curve384v1',
++            'bign-curve512v1',
+         ], metavar="N",
+         default=flag_default("elliptic_curve"), help=config_help("elliptic_curve"))
+     helpful.add(
+diff --git a/certbot/src/certbot/_internal/client.py b/certbot/src/certbot/_internal/client.py
+index 28054d933..8965923e5 100644
+--- a/certbot/src/certbot/_internal/client.py
++++ b/certbot/src/certbot/_internal/client.py
+@@ -11,12 +11,13 @@ from typing import Optional
+ from cryptography import x509
+ from cryptography.hazmat.backends import default_backend
+ from cryptography.hazmat.primitives import serialization
+-from cryptography.hazmat.primitives.asymmetric.rsa import generate_private_key
++from cryptography.hazmat.primitives.asymmetric import rsa, ec, provided
+ import josepy as jose
+ from josepy import ES256
+ from josepy import ES384
+ from josepy import ES512
+ from josepy import RS256
++from josepy import BIGNS128, BIGNS192, BIGNS256
+ 
+ from acme import client as acme_client
+ from acme import crypto_util as acme_crypto_util
+@@ -65,6 +66,20 @@ def create_acme_client(config: configuration.NamespaceConfig,
+             raise errors.NotSupportedError(
+                 "No matching signing algorithm can be found for the key"
+             )
++    if key and key.typ == 'OKP':
++        public_key = key.key.public_key()
++        bytes = public_key.get_raw_public_key()
++        if len(bytes) == 64:
++            alg = BIGNS128
++        elif len(bytes) == 96:
++            alg = BIGNS192
++        elif len(bytes) == 128:
++            alg = BIGNS256
++        else:
++            raise errors.NotSupportedError(
++                "No matching signing algorithm can be found for the key"
++            )
++    print(f"Key type is {key.typ}")
+     net = acme_client.ClientNetwork(key, alg=alg, account=regr,
+                                     verify_ssl=(not config.no_verify_ssl),
+                                     user_agent=determine_user_agent(config))
+@@ -196,11 +211,24 @@ def register(config: configuration.NamespaceConfig, account_storage: AccountStor
+         config.email = None
+ 
+     # Each new registration shall use a fresh new key
+-    rsa_key = generate_private_key(
+-            public_exponent=65537,
+-            key_size=config.rsa_key_size,
+-            backend=default_backend())
+-    key = jose.JWKRSA(key=jose.ComparableRSAKey(rsa_key))
++    if config.key_type == 'rsa':
++        rsa_key = rsa.generate_private_key(
++                public_exponent=65537,
++                key_size=config.rsa_key_size,
++                backend=default_backend())
++        key = jose.JWKRSA(key=jose.ComparableRSAKey(rsa_key))
++    elif config.key_type == 'ecdsa':
++        ec_key = ec.generate_private_key(
++                    curve=config.elliptic_curve,
++                    backend=default_backend()
++                )
++        key = jose.JWKEC(key=jose.ComparableECKey(ec_key))
++        pass
++    elif config.key_type == 'bign':
++        bign_key = provided.ProviderPrivateKey.generate(config.key_type, config.elliptic_curve)
++        key = jose.JWKBIGN(key=jose.ComparableBignKey(bign_key))
++    else:
++        raise errors.Error("Invalid key_type specified: {}.  Use [rsa|ecdsa|bign]".format(config.key_type))
+     acme = create_acme_client(config, key)
+     # TODO: add phone?
+     regr = perform_registration(acme, config, tos_cb)
+diff --git a/certbot/src/certbot/crypto_util.py b/certbot/src/certbot/crypto_util.py
+index 436ab9475..b14a7556f 100644
+--- a/certbot/src/certbot/crypto_util.py
++++ b/certbot/src/certbot/crypto_util.py
+@@ -4,6 +4,7 @@
+     is capable of handling the signatures.
+ 
+ """
++from cryptography.hazmat.primitives.asymmetric import provided
+ import datetime
+ import hashlib
+ import ipaddress
+@@ -250,7 +251,7 @@ def make_key(bits: int = 2048, key_type: str = "rsa",
+     :rtype: bytes
+ 
+     """
+-    key: Union[rsa.RSAPrivateKey, ec.EllipticCurvePrivateKey]
++    key: Union[rsa.RSAPrivateKey, ec.EllipticCurvePrivateKey, provided.ProviderPrivateKey]
+     if key_type == 'rsa':
+         if bits < 2048:
+             raise errors.Error("Unsupported RSA key length: {}".format(bits))
+@@ -275,8 +276,10 @@ def make_key(bits: int = 2048, key_type: str = "rsa",
+             raise errors.Error("Unsupported elliptic curve: {}".format(elliptic_curve))
+         except UnsupportedAlgorithm as e:
+             raise e from errors.Error(str(e))
++    elif key_type == 'bign':
++        key = provided.ProviderPrivateKey.generate(key_type, elliptic_curve)
+     else:
+-        raise errors.Error("Invalid key_type specified: {}.  Use [rsa|ecdsa]".format(key_type))
++        raise errors.Error("Invalid key_type specified: {}.  Use [rsa|ecdsa|bign]".format(key_type))
+     return key.private_bytes(
+         encoding=Encoding.PEM,
+         format=PrivateFormat.PKCS8,
