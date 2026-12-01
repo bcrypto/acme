@@ -19,6 +19,8 @@ default_opt() {
   enable_setup=false
   enable_build=false
   enable_test=false
+  enable_libs=false
+  enable_programs=false
   openssl_tag="openssl-3.5.6"
 }
 
@@ -67,6 +69,12 @@ parse_opt() {
     -b)
       enable_build=true
       ;;
+    -l)
+      enable_libs=true
+      ;;
+    -p)
+      enable_programs=true
+      ;;
     -h|--help)
       ;;
     -*)
@@ -99,6 +107,10 @@ set_dir(){
   bee2evp_local=$bee2evp/build/local/openssl
   openssl_git_url=https://github.com/openssl/openssl.git
   cryptography_git_url=https://github.com/pyca/cryptography.git
+  josepy_git_url=https://github.com/certbot/josepy.git
+  jwcrypto_git_url=https://github.com/latchset/jwcrypto.git
+  acme_ca_server_git_url=https://github.com/knrdl/acme-ca-server.git
+  certbot_git_url=https://github.com/certbot/certbot.git
 }
 
 set_venv(){
@@ -150,6 +162,43 @@ install_cryptography(){
   pip install .  
 }
 
+update_rep(){
+  green echo "[-] update rep $1"
+  tag=$1_tag
+  url=$1_git_url
+  git_opt="-c advice.detachedHead=false --depth 1"
+  git clone $git_opt -b ${!tag} ${!url} $build_root/$1
+}
+
+patch_lib(){
+  green echo "[-] patch $1"
+  cd $build_root/$1
+  git apply $patch/$1/$1.patch
+}
+
+install_lib(){
+  green echo "[-] install $1"
+  cd $build_root/$1
+  pip install .  
+}
+
+build_lib(){
+  update_rep $1
+  patch_lib $1
+  install_lib $1
+}
+
+build_libs(){
+  build_lib josepy
+  build_lib jwcrypto
+}
+
+build_programs(){
+  update_rep certbot
+  patch_lib certbot
+  update_rep acme_ca_server
+  patch_lib acme_ca_server
+}
 
 setup(){
   green echo "Setup..."

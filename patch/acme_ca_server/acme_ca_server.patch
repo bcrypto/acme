@@ -67,14 +67,14 @@ index fbb46de..99eedce 100644
          if 'none' in jws.allowed_algs:
              raise ValueError('"none" is a forbidden JWS algorithm!')
 diff --git a/app/ca/service.py b/app/ca/service.py
-index f8590ea..9d9c91e 100644
+index f8590ea..8aa35ad 100644
 --- a/app/ca/service.py
 +++ b/app/ca/service.py
 @@ -15,6 +15,24 @@ from cryptography.hazmat.primitives.asymmetric.types import PrivateKeyTypes
  
  from .model import SignedCertInfo
  
-+# В Enroll1 субъект готовит запрос самостоятельно. 
++# В Enroll1 субъект готовит запрос самостоятельно.
 +# В Enroll1 аутентификацию субъекта проводит оператор РЦ - ACME.
 +# В Enroll1 запрос заверяет оператор РЦ. Заверение состоит в подписи запроса. Заверяя запрос, подписывающая сторона подтверждает подлинность указанных в нем сведений. Подписанный запрос оформляется как
 +# контейнер SignedData с учетом правил, заданных в 8.6. Контейнер включает сертификат
@@ -102,7 +102,7 @@ index f8590ea..9d9c91e 100644
 -
 +# Запрос на отзыв представляет собой контейнер BPKIRevokeReq,
 +# Подписанный запрос оформляется как контейнер SignedData.
-+# Субъект конвертует запрос или подписанный запрос на открытом ключе УЦ и 
++# Субъект конвертует запрос или подписанный запрос на открытом ключе УЦ и
 +# отправляет его УЦ в виде контейнера EnvelopedData. Перед отправкой субъект вычисляет
 +# идентификатор конвертованного запроса, хэшируя его с помощью belt-hash.
 +
@@ -115,14 +115,14 @@ index f8590ea..9d9c91e 100644
      if not settings.ca.enabled:
          raise RuntimeError('internal ca is not enabled (env var CA_ENABLED)! Please provide a custom ca implementation')
 diff --git a/compose.dev.yml b/compose.dev.yml
-index 4331a99..65ba425 100644
+index 4331a99..2f3ff37 100644
 --- a/compose.dev.yml
 +++ b/compose.dev.yml
 @@ -22,6 +22,7 @@ services:
        CA_ENCRYPTION_KEY: Ka7prX3ZqESxa79C3kqWOI1cV979B-x7A7NT5-nU2p0=
        WEB_ENABLE_PUBLIC_LOG: 'True'
        ACME_MAIL_REQUIRED: 'False'
-+      CA_ENABLED: 'False' 
++      CA_ENABLED: 'False'
      depends_on:
        db:
          condition: service_started

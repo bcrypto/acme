@@ -109,7 +109,7 @@ index 70f387c2..b4af6caa 100644
 +BIGNS192 = JWASignature.register(_JWABIGN("BIGNS192", "bash384"))
 +BIGNS256 = JWASignature.register(_JWABIGN("BIGNS256", "bash512"))
 diff --git a/src/josepy/jwk.py b/src/josepy/jwk.py
-index 0bed0b91..8032f068 100644
+index 0bed0b91..a0a598bb 100644
 --- a/src/josepy/jwk.py
 +++ b/src/josepy/jwk.py
 @@ -19,7 +19,7 @@ from typing import (
@@ -201,7 +201,7 @@ index 0bed0b91..8032f068 100644
 +        elif curve_name == "bign-curve512v1":
 +            return 128
 +        raise ValueError(f"Unexpected curve: {curve_name}")
-+    
++
 +    @classmethod
 +    def key_length_to_curve(cls, len: int) -> str:
 +        if len == 64:
@@ -214,7 +214,7 @@ index 0bed0b91..8032f068 100644
 +
 +    def fields_to_partial_json(self) -> Dict[str, Any]:
 +        params = {}
-+        if isinstance(self.key._wrapped, provided.ProviderPublicKey): 
++        if isinstance(self.key._wrapped, provided.ProviderPublicKey):
 +            pass
 +        elif isinstance(self.key._wrapped, provided.ProviderPrivateKey):
 +            pass
@@ -256,7 +256,7 @@ index a9a42aa9..1c41d953 100644
  
          header_params = kwargs
 diff --git a/src/josepy/util.py b/src/josepy/util.py
-index 59c869ee..e4c677b6 100644
+index 59c869ee..23586c2d 100644
 --- a/src/josepy/util.py
 +++ b/src/josepy/util.py
 @@ -7,7 +7,7 @@ from collections.abc import Hashable, Mapping
@@ -272,7 +272,7 @@ index 59c869ee..e4c677b6 100644
              rsa.RSAPublicKeyWithSerialization,
              ec.EllipticCurvePrivateKeyWithSerialization,
              ec.EllipticCurvePublicKeyWithSerialization,
-+            provided.ProviderPublicKey, 
++            provided.ProviderPublicKey,
 +            provided.ProviderPrivateKey,
          ],
      ):
@@ -283,7 +283,7 @@ index 59c869ee..e4c677b6 100644
              self._wrapped,
 -            (rsa.RSAPublicKeyWithSerialization, ec.EllipticCurvePublicKeyWithSerialization),
 +            (
-+                rsa.RSAPublicKeyWithSerialization, 
++                rsa.RSAPublicKeyWithSerialization,
 +                ec.EllipticCurvePublicKeyWithSerialization,
 +                provided.ProviderPublicKey,
 +            ),
