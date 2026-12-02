@@ -88,12 +88,12 @@ index 2d66aaf..cf01218 100644
 +EVP_PKEY *EVP_PKEY_new_raw_private_key(int type, ENGINE *e,
 +    const unsigned char *priv, size_t len);
 +
-+int EVP_DigestVerifyInit(EVP_MD_CTX *ctx, void **pctx, const EVP_MD *type, 
++int EVP_DigestVerifyInit(EVP_MD_CTX *ctx, void **pctx, const EVP_MD *type,
 +    void *e, EVP_PKEY *pkey);
 +int EVP_DigestVerify(EVP_MD_CTX *ctx, const unsigned char *sig, size_t siglen,
 +    const unsigned char *tbs, size_t tbslen);
 +
-+int EVP_DigestSignInit(EVP_MD_CTX *ctx, void **pctx, const EVP_MD *type, 
++int EVP_DigestSignInit(EVP_MD_CTX *ctx, void **pctx, const EVP_MD *type,
 +    void *e, EVP_PKEY *pkey);
 +
 +int EVP_DigestSign(EVP_MD_CTX *ctx, unsigned char *sig, size_t *siglen,
@@ -105,6 +105,42 @@ index 2d66aaf..cf01218 100644
  RSA *EVP_PKEY_get1_RSA(EVP_PKEY *);
  
  int EVP_PKEY_set1_DSA(EVP_PKEY *, DSA *);
+diff --git a/src/cryptography/hazmat/_oid.py b/src/cryptography/hazmat/_oid.py
+index 244a1b3..f0a4115 100644
+--- a/src/cryptography/hazmat/_oid.py
++++ b/src/cryptography/hazmat/_oid.py
+@@ -162,6 +162,10 @@ _SIG_OIDS_TO_HASH: dict[ObjectIdentifier, hashes.HashAlgorithm | None] = {
+     SignatureAlgorithmOID.GOSTR3410_2012_WITH_3411_2012_256: None,
+     SignatureAlgorithmOID.GOSTR3410_2012_WITH_3411_2012_512: None,
+     SignatureAlgorithmOID.UNSIGNED: None,
++    ObjectIdentifier("1.2.112.0.2.0.34.101.45.12"): hashes.BeltHash(),
++    ObjectIdentifier("1.2.112.0.2.0.34.101.45.13"): hashes.Bash256(),
++    ObjectIdentifier("1.2.112.0.2.0.34.101.45.14"): hashes.Bash384(),
++    ObjectIdentifier("1.2.112.0.2.0.34.101.45.15"): hashes.Bash512(),
+ }
+ 
+ 
+diff --git a/src/cryptography/hazmat/bindings/_rust/openssl/keys.pyi b/src/cryptography/hazmat/bindings/_rust/openssl/keys.pyi
+index 404057e..4f12364 100644
+--- a/src/cryptography/hazmat/bindings/_rust/openssl/keys.pyi
++++ b/src/cryptography/hazmat/bindings/_rust/openssl/keys.pyi
+@@ -4,6 +4,7 @@
+ 
+ import typing
+ 
++from cryptography.hazmat.primitives import serialization
+ from cryptography.hazmat.primitives.asymmetric.types import (
+     PrivateKeyTypes,
+     PublicKeyTypes,
+@@ -32,3 +33,8 @@ def load_pem_public_key(
+     data: bytes,
+     backend: typing.Any = None,
+ ) -> PublicKeyTypes: ...
++def _encrypt_pkcs8(
++    data: Buffer,
++    password: Buffer,
++    encoding: serialization.Encoding,
++) -> bytes: ...
 diff --git a/src/cryptography/hazmat/primitives/asymmetric/types.py b/src/cryptography/hazmat/primitives/asymmetric/types.py
 index dbf4b74..30646b9 100644
 --- a/src/cryptography/hazmat/primitives/asymmetric/types.py
@@ -156,10 +192,10 @@ index dbf4b74..30646b9 100644
 +    provided.ProviderPublicKey,
  ]
 diff --git a/src/cryptography/hazmat/primitives/hashes.py b/src/cryptography/hazmat/primitives/hashes.py
-index 50ed355..d02d3d1 100644
+index 50ed355..3a7afb6 100644
 --- a/src/cryptography/hazmat/primitives/hashes.py
 +++ b/src/cryptography/hazmat/primitives/hashes.py
-@@ -355,3 +355,19 @@ class SM3(HashAlgorithm):
+@@ -355,3 +355,43 @@ class SM3(HashAlgorithm):
              return NotImplemented
  
          return True
@@ -179,3 +215,422 @@ index 50ed355..d02d3d1 100644
 +            return NotImplemented
 +
 +        return True
++
++
++class BeltHash(HashAlgorithm):
++    name = "belt-hash"
++    digest_size = 32
++    block_size = 32
++
++
++class Bash256(HashAlgorithm):
++    name = "bash256"
++    digest_size = 32
++    block_size = 128
++
++
++class Bash384(HashAlgorithm):
++    name = "bash384"
++    digest_size = 48
++    block_size = 96
++
++
++class Bash512(HashAlgorithm):
++    name = "bash512"
++    digest_size = 64
++    block_size = 64
+diff --git a/src/cryptography/x509/base.py b/src/cryptography/x509/base.py
+index 3ded5dc..2acf7f5 100644
+--- a/src/cryptography/x509/base.py
++++ b/src/cryptography/x509/base.py
+@@ -20,6 +20,7 @@ from cryptography.hazmat.primitives.asymmetric import (
+     mldsa,
+     mlkem,
+     padding,
++    provided,
+     rsa,
+     x448,
+     x25519,
+@@ -41,6 +42,11 @@ _EARLIEST_UTC_TIME = datetime.datetime(1950, 1, 1)
+ # This must be kept in sync with sign.rs's list of allowable types in
+ # identify_hash_type
+ _AllowedHashTypes = typing.Union[
++    hashes.BeltHash,
++    hashes.Bash256,
++    hashes.Bash384,
++    hashes.Bash512,
++    hashes.Provided,
+     hashes.SHA224,
+     hashes.SHA256,
+     hashes.SHA384,
+@@ -365,6 +371,7 @@ class CertificateBuilder:
+         if not isinstance(
+             key,
+             (
++                provided.ProviderPublicKey,
+                 dsa.DSAPublicKey,
+                 rsa.RSAPublicKey,
+                 ec.EllipticCurvePublicKey,
+diff --git a/src/rust/cryptography-key-parsing/src/pkcs8.rs b/src/rust/cryptography-key-parsing/src/pkcs8.rs
+index 3cf2e13..92fd32a 100644
+--- a/src/rust/cryptography-key-parsing/src/pkcs8.rs
++++ b/src/rust/cryptography-key-parsing/src/pkcs8.rs
+@@ -607,8 +607,14 @@ pub fn serialize_encrypted_private_key(
+     key: &ParsedPrivateKey,
+     password: &[u8],
+ ) -> crate::KeySerializationResult<Vec<u8>> {
+-    let plaintext_der = serialize_private_key(key)?;
++    encrypt_pkcs8(&serialize_private_key(key)?, password)
++}
+ 
++/// Encrypts an already encoded PKCS#8 PrivateKeyInfo.
++pub fn encrypt_pkcs8(
++    plaintext_der: &[u8],
++    password: &[u8],
++) -> crate::KeySerializationResult<Vec<u8>> {
+     let e = pbe::EncryptionAlgorithm::PBESv2SHA256AndAES256CBC;
+ 
+     let mut salt = [0u8; 16];
+@@ -616,7 +622,7 @@ pub fn serialize_encrypted_private_key(
+     cryptography_openssl::rand::rand_bytes(&mut salt)?;
+     cryptography_openssl::rand::rand_bytes(&mut iv)?;
+ 
+-    let encrypted_data = e.encrypt(password, KDF_ITERATION_COUNT, &salt, &iv, &plaintext_der)?;
++    let encrypted_data = e.encrypt(password, KDF_ITERATION_COUNT, &salt, &iv, plaintext_der)?;
+     let encryption_alg = e.algorithm_identifier(KDF_ITERATION_COUNT, &salt, &iv);
+ 
+     let epki = cryptography_x509::pkcs8::EncryptedPrivateKeyInfo {
+diff --git a/src/rust/src/backend/keys.rs b/src/rust/src/backend/keys.rs
+index 888f941..45671bc 100644
+--- a/src/rust/src/backend/keys.rs
++++ b/src/rust/src/backend/keys.rs
+@@ -2,6 +2,7 @@
+ // 2.0, and the BSD License. See the LICENSE file in the root of this repository
+ // for complete details.
+ 
++use pyo3::types::PyAnyMethods;
+ use pyo3::IntoPyObject;
+ 
+ use crate::buf::CffiBuf;
+@@ -72,10 +73,27 @@ pub(crate) fn load_der_private_key_bytes<'p>(
+         }
+         return private_key_from_parsed(py, parsed, unsafe_skip_rsa_key_validation);
+     } else if let Some(Err(e)) = parsed {
++        if is_bign_error(&e) {
++            if password.is_some() {
++                return Err(CryptographyError::from(
++                    pyo3::exceptions::PyTypeError::new_err(
++                        "Password was given but private key is not encrypted.",
++                    ),
++                ));
++            }
++            return bign_private_key(py, data);
++        }
+         return Err(e.into());
+     }
+ 
+-    let parsed = cryptography_key_parsing::pkcs8::parse_encrypted_private_key(data, password)?;
++    let parsed = match cryptography_key_parsing::pkcs8::parse_encrypted_private_key(data, password)
++    {
++        // Decryption succeeded, but the inner key is bign.
++        Err(e) if is_bign_error(&e) => {
++            return encrypted_bign_private_key(py, data, password.unwrap_or_default());
++        }
++        result => result?,
++    };
+     private_key_from_parsed(py, parsed, unsafe_skip_rsa_key_validation)
+ }
+ 
+@@ -99,7 +117,19 @@ fn load_pem_private_key<'p>(
+     let (data, mut password_used) = cryptography_key_parsing::pem::decrypt_pem(&p, password)?;
+ 
+     let parsed = match p.tag() {
+-        "PRIVATE KEY" => cryptography_key_parsing::pkcs8::parse_private_key(&data)?,
++        "PRIVATE KEY" => match cryptography_key_parsing::pkcs8::parse_private_key(&data) {
++            Err(e) if is_bign_error(&e) => {
++                if password.is_some() && !password_used {
++                    return Err(CryptographyError::from(
++                        pyo3::exceptions::PyTypeError::new_err(
++                            "Password was given but private key is not encrypted.",
++                        ),
++                    ));
++                }
++                return bign_private_key(py, &data);
++            }
++            result => result?,
++        },
+         "RSA PRIVATE KEY" => cryptography_key_parsing::rsa::parse_pkcs1_private_key(&data).map(cryptography_key_parsing::ParsedPrivateKey::Pkey).map_err(|e| {
+             CryptographyError::from(e).add_note(py, "If your key is in PKCS#8 format, you must use BEGIN/END PRIVATE KEY PEM delimiters")
+         })?,
+@@ -112,7 +142,12 @@ fn load_pem_private_key<'p>(
+         _ => {
+             assert_eq!(p.tag(), "ENCRYPTED PRIVATE KEY");
+             password_used = true;
+-            cryptography_key_parsing::pkcs8::parse_encrypted_private_key(&data, password)?
++            match cryptography_key_parsing::pkcs8::parse_encrypted_private_key(&data, password) {
++                Err(e) if is_bign_error(&e) => {
++                    return encrypted_bign_private_key(py, &data, password.unwrap_or_default());
++                }
++                result => result?,
++            }
+         }
+     };
+     if password.is_some() && !password_used {
+@@ -125,6 +160,60 @@ fn load_pem_private_key<'p>(
+     private_key_from_parsed(py, parsed, unsafe_skip_rsa_key_validation)
+ }
+ 
++// bign (STB 34.101.45) keys are handled by an OpenSSL engine (bee2evp).
++// They are exposed to Python as provided.ProviderPrivateKey/PublicKey.
++const BIGN_PUBKEY_OID: &str = "1.2.112.0.2.0.34.101.45.2.1";
++
++fn is_bign_error(e: &cryptography_key_parsing::KeyParsingError) -> bool {
++    matches!(
++        e,
++        cryptography_key_parsing::KeyParsingError::UnsupportedKeyType(oid)
++            if oid.to_string() == BIGN_PUBKEY_OID
++    )
++}
++
++/// `data` is an unencrypted PKCS#8 structure.
++fn bign_private_key<'p>(
++    py: pyo3::Python<'p>,
++    data: &[u8],
++) -> CryptographyResult<pyo3::Bound<'p, pyo3::PyAny>> {
++    Ok(crate::types::PROVIDER_PRIVATE_KEY.get(py)?.call_method1(
++        pyo3::intern!(py, "_from_pkcs8_der"),
++        (pyo3::types::PyBytes::new(py, data),),
++    )?)
++}
++
++fn encrypted_bign_private_key<'p>(
++    py: pyo3::Python<'p>,
++    data: &[u8],
++    password: &[u8],
++) -> CryptographyResult<pyo3::Bound<'p, pyo3::PyAny>> {
++    let pkey = openssl::pkey::PKey::private_key_from_pkcs8_passphrase(data, password)?;
++    bign_private_key(py, &pkey.private_key_to_pkcs8()?)
++}
++
++fn bign_public_key<'p>(
++    py: pyo3::Python<'p>,
++    data: &[u8],
++) -> CryptographyResult<pyo3::Bound<'p, pyo3::PyAny>> {
++    Ok(crate::types::PROVIDER_PUBLIC_KEY.get(py)?.call_method1(
++        pyo3::intern!(py, "from_public_bytes"),
++        (pyo3::types::PyBytes::new(py, data), 0),
++    )?)
++}
++
++/// PKCS#8 encryption for keys serialized by provided.py.
++#[pyo3::pyfunction]
++fn _encrypt_pkcs8<'p>(
++    py: pyo3::Python<'p>,
++    data: CffiBuf<'_>,
++    password: CffiBuf<'_>,
++    encoding: crate::serialization::Encoding,
++) -> CryptographyResult<pyo3::Bound<'p, pyo3::types::PyBytes>> {
++    let der = cryptography_key_parsing::pkcs8::encrypt_pkcs8(data.as_bytes(), password.as_bytes())?;
++    crate::asn1::encode_der_data(py, "ENCRYPTED PRIVATE KEY".to_string(), der, encoding)
++}
++
+ fn private_key_from_pkey<'p>(
+     py: pyo3::Python<'p>,
+     pkey: &openssl::pkey::PKeyRef<openssl::pkey::Private>,
+@@ -269,6 +358,8 @@ pub(crate) fn load_der_public_key_bytes<'p>(
+ ) -> CryptographyResult<pyo3::Bound<'p, pyo3::PyAny>> {
+     match cryptography_key_parsing::spki::parse_public_key(data) {
+         Ok(parsed) => public_key_from_parsed(py, parsed),
++        // bign-pubkey: let OpenSSL (with the bee2evp engine) decode it.
++        Err(e) if is_bign_error(&e) => bign_public_key(py, data),
+         // It's not a (RSA/DSA/ECDSA) subjectPublicKeyInfo, but we still need
+         // to check to see if it is a pure PKCS1 RSA public key (not embedded
+         // in a subjectPublicKeyInfo)
+@@ -317,7 +408,10 @@ fn load_pem_public_key<'p>(
+                 }
+             }
+         }
+-        "PUBLIC KEY" => cryptography_key_parsing::spki::parse_public_key(p.contents())?,
++        "PUBLIC KEY" => match cryptography_key_parsing::spki::parse_public_key(p.contents()) {
++            Err(e) if is_bign_error(&e) => return bign_public_key(py, p.contents()),
++            result => result?,
++        },
+         _ => return Err(CryptographyError::from(pyo3::exceptions::PyValueError::new_err(
+             "Valid PEM but no BEGIN PUBLIC KEY/END PUBLIC KEY delimiters. Are you sure this is a public key?"
+         ))),
+@@ -432,7 +526,8 @@ fn public_key_from_pkey<'p>(
+ pub(crate) mod keys {
+     #[pymodule_export]
+     use super::{
+-        load_der_private_key, load_der_public_key, load_pem_private_key, load_pem_public_key,
++        _encrypt_pkcs8, load_der_private_key, load_der_public_key, load_pem_private_key,
++        load_pem_public_key,
+     };
+ }
+ 
+diff --git a/src/rust/src/types.rs b/src/rust/src/types.rs
+index 74c6c3e..fd5c393 100644
+--- a/src/rust/src/types.rs
++++ b/src/rust/src/types.rs
+@@ -32,6 +32,15 @@ impl LazyPyImport {
+     }
+ }
+ 
++pub static PROVIDER_PRIVATE_KEY: LazyPyImport = LazyPyImport::new(
++    "cryptography.hazmat.primitives.asymmetric.provided",
++    &["ProviderPrivateKey"],
++);
++pub static PROVIDER_PUBLIC_KEY: LazyPyImport = LazyPyImport::new(
++    "cryptography.hazmat.primitives.asymmetric.provided",
++    &["ProviderPublicKey"],
++);
++
+ pub static DATETIME_DATETIME: LazyPyImport = LazyPyImport::new("datetime", &["datetime"]);
+ pub static DATETIME_TIMEZONE_UTC: LazyPyImport =
+     LazyPyImport::new("datetime", &["timezone", "utc"]);
+diff --git a/src/rust/src/x509/sign.rs b/src/rust/src/x509/sign.rs
+index 442553c..4b720a0 100644
+--- a/src/rust/src/x509/sign.rs
++++ b/src/rust/src/x509/sign.rs
+@@ -43,6 +43,7 @@ pub(crate) enum KeyType {
+     MlDsa44,
+     MlDsa65,
+     MlDsa87,
++    Bign,
+ }
+ 
+ enum HashType {
+@@ -77,6 +78,12 @@ pub(crate) fn identify_key_type(
+         Ok(KeyType::MlDsa65)
+     } else if private_key.is_instance(&types::MLDSA87_PRIVATE_KEY.get(py)?)? {
+         Ok(KeyType::MlDsa87)
++    } else if private_key.is_instance(&types::PROVIDER_PRIVATE_KEY.get(py)?)?
++        && private_key
++            .call_method0(pyo3::intern!(py, "_is_bign"))?
++            .extract::<bool>()?
++    {
++        Ok(KeyType::Bign)
+     } else {
+         Err(pyo3::exceptions::PyTypeError::new_err(
+             "Key must be an rsa, dsa, ec, ed25519, ed448, ml-dsa-44, \
+@@ -142,6 +149,49 @@ fn compute_pss_salt_length<'p>(
+     }
+ }
+ 
++const BIGN_SIGNATURE_OIDS: [(&str, &str); 4] = [
++    ("belt-hash", "1.2.112.0.2.0.34.101.45.12"),
++    ("bash256", "1.2.112.0.2.0.34.101.45.13"),
++    ("bash384", "1.2.112.0.2.0.34.101.45.14"),
++    ("bash512", "1.2.112.0.2.0.34.101.45.15"),
++];
++
++fn compute_bign_signature_algorithm(
++    py: pyo3::Python<'_>,
++    hash_algorithm: &pyo3::Bound<'_, pyo3::PyAny>,
++    rsa_padding: &pyo3::Bound<'_, pyo3::PyAny>,
++) -> pyo3::PyResult<common::AlgorithmIdentifier<'static>> {
++    if !rsa_padding.is_none() {
++        return Err(pyo3::exceptions::PyTypeError::new_err(
++            "Padding is only supported for RSA keys",
++        ));
++    }
++    if !hash_algorithm.is_instance(&types::HASH_ALGORITHM.get(py)?)? {
++        return Err(pyo3::exceptions::PyTypeError::new_err(
++            "Algorithm must be a registered hash algorithm.",
++        ));
++    }
++    let name = hash_algorithm
++        .getattr(pyo3::intern!(py, "name"))?
++        .extract::<pyo3::pybacked::PyBackedStr>()?;
++    let (_, dotted) = BIGN_SIGNATURE_OIDS
++        .iter()
++        .find(|(n, _)| *n == &*name)
++        .ok_or_else(|| {
++            exceptions::UnsupportedAlgorithm::new_err(format!(
++                "Hash algorithm {:?} not supported for bign signatures",
++                &*name
++            ))
++        })?;
++    let oid = asn1::ObjectIdentifier::from_string(dotted).unwrap();
++    // bee2evp encodes the parameters as NULL.
++    let null: asn1::Tlv<'static> = asn1::parse_single(b"\x05\x00").unwrap();
++    Ok(common::AlgorithmIdentifier {
++        oid: asn1::DefinedByMarker::marker(),
++        params: common::AlgorithmParameters::Other(oid, Some(null)),
++    })
++}
++
+ pub(crate) fn compute_signature_algorithm<'p>(
+     py: pyo3::Python<'p>,
+     private_key: pyo3::Bound<'p, pyo3::PyAny>,
+@@ -149,6 +199,9 @@ pub(crate) fn compute_signature_algorithm<'p>(
+     rsa_padding: pyo3::Bound<'p, pyo3::PyAny>,
+ ) -> pyo3::PyResult<common::AlgorithmIdentifier<'static>> {
+     let key_type = identify_key_type(py, private_key.clone())?;
++    if key_type == KeyType::Bign {
++        return compute_bign_signature_algorithm(py, &hash_algorithm, &rsa_padding);
++    }
+     let hash_type = identify_hash_type(py, hash_algorithm.clone())?;
+ 
+     // If this is RSA-PSS we need to compute the signature algorithm from the
+@@ -306,6 +359,7 @@ pub(crate) fn compute_signature_algorithm<'p>(
+         ) => Err(exceptions::UnsupportedAlgorithm::new_err(
+             "SHA3 hashes are not supported with DSA keys",
+         )),
++        (KeyType::Bign, _) => unreachable!("handled above"),
+         (_, HashType::None) => Err(pyo3::exceptions::PyTypeError::new_err(
+             "Algorithm must be a registered hash algorithm, not None.",
+         )),
+@@ -341,7 +395,7 @@ pub(crate) fn sign_data<'p>(
+             }
+             private_key.call_method1(pyo3::intern!(py, "sign"), (data, padding, hash_algorithm))?
+         }
+-        KeyType::Dsa => {
++        KeyType::Dsa | KeyType::Bign => {
+             private_key.call_method1(pyo3::intern!(py, "sign"), (data, hash_algorithm))?
+         }
+     };
+@@ -392,6 +446,16 @@ pub(crate) fn verify_signature_with_signature_algorithm<'p>(
+             pyo3::intern!(py, "verify"),
+             (signature, data, py_signature_hash_algorithm),
+         )?,
++        KeyType::Bign => {
++            let result = issuer_public_key.call_method1(
++                pyo3::intern!(py, "verify"),
++                (signature, data, py_signature_hash_algorithm),
++            )?;
++            if !result.extract::<bool>()? {
++                return Err(exceptions::InvalidSignature::new_err(()).into());
++            }
++            result
++        }
+     };
+     Ok(())
+ }
+@@ -416,6 +480,12 @@ pub(crate) fn identify_public_key_type(
+         Ok(KeyType::MlDsa65)
+     } else if public_key.is_instance(&types::MLDSA87_PUBLIC_KEY.get(py)?)? {
+         Ok(KeyType::MlDsa87)
++    } else if public_key.is_instance(&types::PROVIDER_PUBLIC_KEY.get(py)?)?
++        && public_key
++            .call_method0(pyo3::intern!(py, "_is_bign"))?
++            .extract::<bool>()?
++    {
++        Ok(KeyType::Bign)
+     } else {
+         Err(pyo3::exceptions::PyTypeError::new_err(
+             "Key must be an rsa, dsa, ec, ed25519, ed448, ml-dsa-44, \
+@@ -454,6 +524,13 @@ fn identify_key_type_for_algorithm_params(
+         | common::AlgorithmParameters::DsaWithSha256
+         | common::AlgorithmParameters::DsaWithSha384
+         | common::AlgorithmParameters::DsaWithSha512 => Ok(KeyType::Dsa),
++        common::AlgorithmParameters::Other(oid, _)
++            if BIGN_SIGNATURE_OIDS
++                .iter()
++                .any(|(_, dotted)| oid.to_string() == *dotted) =>
++        {
++            Ok(KeyType::Bign)
++        }
+         _ => Err(pyo3::exceptions::PyValueError::new_err(
+             "Unsupported signature algorithm",
+         )),
