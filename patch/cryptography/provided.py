@@ -57,7 +57,7 @@ class ProviderPublicKey:
             digest = self._get_md(md)
 
             # pctx нам не нужен, но OpenSSL требует указатель
-            pctx = ffi.new("void **")
+            pctx = ffi.new("EVP_PKEY_CTX **")
             rc = lib.EVP_DigestVerifyInit(ctx, pctx, digest, ffi.NULL,
                 self._pkey)
             if rc != 1:
@@ -277,7 +277,7 @@ class ProviderPrivateKey:
         try:
             digest = self._get_md(md)
 
-            pctx = ffi.new("void **")
+            pctx = ffi.new("EVP_PKEY_CTX **")
             rc = lib.EVP_DigestSignInit(
                 ctx, pctx, digest, ffi.NULL, self._pkey)
             if rc != 1:

@@ -1,3 +1,30 @@
+diff --git a/Dockerfile b/Dockerfile
+index 5fb7592..5a006c0 100644
+--- a/Dockerfile
++++ b/Dockerfile
+@@ -1,14 +1,17 @@
+-FROM docker.io/python:3.15.2-alpine3.24
++FROM btls/bee2evp-py
+ 
+-RUN adduser --uid 1000 --no-create-home --disabled-password appuser && \
+-    apk update --no-cache
++RUN adduser --uid 1000 --no-create-home --disabled-password appuser
+ 
+ WORKDIR /app
+ EXPOSE 8080/tcp
+ ENV PYTHONUNBUFFERED=True
+ 
+-COPY requirements.txt .
+-RUN pip install --no-cache-dir --upgrade -r requirements.txt
++COPY requirements.txt /tmp/requirements.txt
++RUN apk add --no-cache --virtual .build-deps build-base \
++    && grep -Ev '^(cryptography|jwcrypto)==' /tmp/requirements.txt > /tmp/requirements.docker.txt \
++    && pip install --no-cache-dir --upgrade -r /tmp/requirements.docker.txt \
++    && rm -f /tmp/requirements.txt /tmp/requirements.docker.txt \
++    && apk del .build-deps
+ 
+ COPY app /app
+ 
 diff --git a/app/acme/middleware.py b/app/acme/middleware.py
 index fbb46de..99eedce 100644
 --- a/app/acme/middleware.py
