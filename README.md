@@ -11,8 +11,14 @@ ACME realizations.
 - [Test server](server/README.md)
 - [Test client](client/README.md)
 
+## Docker: python with Bee2evp support
+```
+docker build --progress=plain -t btls/bee2evp-py .
+docker push btls/bee2evp-py
+```
+
 ## License
 
-Bee2evp is distributed under the Apache License version 2.0. See 
-[Apache 2.0](http://www.apache.org/licenses/LICENSE-2.0) or 
+Test client and server are distributed under the Apache License version 2.0. 
+See [Apache 2.0](http://www.apache.org/licenses/LICENSE-2.0) or 
 [LICENSE](LICENSE.txt) for details.
