@@ -1,9 +1,12 @@
 from cryptography.hazmat.backends.openssl.backend import backend
-from cryptography.hazmat.primitives import _serialization
+from cryptography.hazmat.primitives import _serialization, hashes
 
 ffi = backend._ffi
 
 lib = backend._lib
+
+# DER-кодировка OID bign-pubkey 1.2.112.0.2.0.34.101.45.2.1
+_BIGN_OID_DER = bytes.fromhex("060a2a7000020022652d0201")
 
 
 class ProviderPublicKey:
@@ -36,6 +39,9 @@ class ProviderPublicKey:
         """
         if md_name is None:
             return ffi.NULL
+
+        if isinstance(md_name, hashes.HashAlgorithm):
+            md_name = md_name.name
 
         name_bytes = md_name.encode("ascii")
         md = lib.EVP_get_digestbyname(name_bytes)
@@ -74,6 +80,10 @@ class ProviderPublicKey:
             return rc == 1
         finally:
             lib.EVP_MD_CTX_free(ctx)
+
+    def _is_bign(self) -> bool:
+        # Используется x509-кодом (Rust), чтобы выбрать подпись bign
+        return _BIGN_OID_DER in self._to_der()[:32]
 
     def get_raw_public_key(self) -> bytes:
         """
@@ -260,6 +270,9 @@ class ProviderPrivateKey:
         """
         if md_name is None:
             return ffi.NULL
+
+        if isinstance(md_name, hashes.HashAlgorithm):
+            md_name = md_name.name
         md = lib.EVP_get_digestbyname(md_name.encode("ascii"))
         if md == ffi.NULL:
             raise ValueError(f"Unknown digest algorithm: {md_name}")
@@ -323,6 +336,10 @@ class ProviderPrivateKey:
             return bytes(ffi.buffer(buf, raw_len[0]))
 
         raise RuntimeError("Cannot extract public key from provider key")
+
+    def _is_bign(self) -> bool:
+        # Используется x509-кодом (Rust), чтобы выбрать подпись bign
+        return _BIGN_OID_DER in self.get_encoded_public_key()[:32]
 
     def get_encoded_public_key(self) -> bytes:
         """
@@ -389,6 +406,23 @@ class ProviderPrivateKey:
             lib.BIO_free(bio)
 
         raise ValueError(f"Cannot load private key from file: {filename}")
+
+    @classmethod
+    def _from_pkcs8_der(cls, data: bytes):
+        """
+        Создаёт ключ из незашифрованного PKCS#8 DER в памяти.
+        Используется load_pem_private_key / load_der_private_key.
+        """
+        bio = lib.BIO_new_mem_buf(data, len(data))
+        if bio == ffi.NULL:
+            raise RuntimeError("BIO_new_mem_buf failed")
+        try:
+            pkey = lib.d2i_PrivateKey_bio(bio, ffi.NULL)
+        finally:
+            lib.BIO_free(bio)
+        if pkey == ffi.NULL:
+            raise ValueError("Cannot load private key")
+        return cls(pkey, handle=True)
 
     def get_algorithm_name(self) -> str:
         """
