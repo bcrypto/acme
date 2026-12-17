@@ -13,7 +13,7 @@ scripts_dir="$( dirname "${BASH_SOURCE[0]}" )"
 source $scripts_dir/../.env
 source $scripts_dir/source.sh
 
-cryptography_tag="v50.0.2"
+cryptography_tag="50.0.2"
 josepy_tag="v2.3.0"
 jwcrypto_tag="v1.6.2"
 certbot_tag="v5.6.0"
