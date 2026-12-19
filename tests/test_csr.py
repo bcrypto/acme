@@ -1,22 +1,19 @@
-from cryptography.hazmat.primitives import serialization
-from cryptography.hazmat.primitives.asymmetric import rsa
+from cryptography import x509
+from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives.asymmetric.provided import ProviderPrivateKey
+from cryptography.x509.oid import NameOID
 
 # Generate our key
-key = rsa.generate_private_key(
-    public_exponent=65537,
-    key_size=2048,
-)
+key = ProviderPrivateKey.generate("bign", "bign-curve256v1")
+
 # Write our key to disk for safe keeping
-with open("path/to/store/key.pem", "wb") as f:
+with open("tests/data/key.der", "wb") as f:
     f.write(key.private_bytes(
-        encoding=serialization.Encoding.PEM,
+        encoding=serialization.Encoding.DER,
         format=serialization.PrivateFormat.TraditionalOpenSSL,
         encryption_algorithm=serialization.BestAvailableEncryption(b"passphrase"),
     ))
 
-from cryptography import x509
-from cryptography.x509.oid import NameOID
-from cryptography.hazmat.primitives import hashes
 # Generate a CSR
 csr = x509.CertificateSigningRequestBuilder().subject_name(x509.Name([
     # Provide various details about who we are.
@@ -34,7 +31,7 @@ csr = x509.CertificateSigningRequestBuilder().subject_name(x509.Name([
     ]),
     critical=False,
 # Sign the CSR with our private key.
-).sign(key, hashes.SHA256())
+).sign(key, hashes.Provided("belt-hash", 32, 32))
 # Write our CSR out to disk.
-with open("path/to/csr.pem", "wb") as f:
-    f.write(csr.public_bytes(serialization.Encoding.PEM))
+with open("tests/data/csr.der", "wb") as f:
+    f.write(csr.public_bytes(serialization.Encoding.DER))
