@@ -40,7 +40,7 @@ class BignSigner:
             bee2py.delete_sizeTarr(count)
 
     def setkey(self, key: bytes):
-        if len(key) * 8 != self.level:
+        if len(key) * 4 != self.level:
             raise ValueError("Incorrect key size")
         if bee2py is not None:
             bee2py.hexTo(self.privkey, key.hex()) 
@@ -97,25 +97,43 @@ def load_config(path):
     with open(path, "r") as f:
         return json.load(f)
 
+def _lookup(data, field, ignore_case):
+    if not isinstance(data, dict):
+        return None
+    if field in data:
+        return data[field]
+    if not ignore_case:
+        return None
+    folded = field.casefold()
+    for key, value in data.items():
+        if str(key).casefold() == folded:
+            return value
+    return None
+
 def load_previous(file, jsonpath):
     try:
         with open(file, "r") as f:
             data = json.load(f)
         # простая навигация вида "body.user_id"
+        # имена в headers сравниваются без учёта регистра: Replay-Nonce и replay-nonce
         parts = jsonpath.split(".")
+        ignore_case = False
         for p in parts:
             # если есть индекс в квадратных скобках
             if "[" in p and "]" in p:
                 # например "items[0]"
                 field, idx_str = p.split("[", 1)
                 idx = int(idx_str[:-1])  # убрать "]"
-                data = data.get(field)
+                data = _lookup(data, field, ignore_case)
                 if isinstance(data, list):
                     data = data[idx]
                 else:
                     raise ValueError(f"Field {field} is not a list")
             else:
-                data = data.get(p)
+                field = p
+                data = _lookup(data, field, ignore_case)
+            if field.casefold() == "headers":
+                ignore_case = True
         return data
     except OSError as e:
         print(f"Failed to load {jsonpath} from {file}: {e}")
@@ -161,7 +179,14 @@ def jws_encode(entry:dict, outdir:str, signer:BignSigner)->dict:
             if type(value) is str else value
         for name, value in jws_header.items() }
     protected = dump_dict(header)
-    payload = dump_dict(entry["payload"])
+    # payload = dump_dict(entry["payload"])
+    raw_payload = entry.get("payload")
+    if raw_payload == "":
+        payload = ""
+    elif isinstance(raw_payload, str):
+        payload = dump_str(raw_payload)
+    else:
+        payload = dump_dict(raw_payload)    
     body = protected + '.' + payload
     binary = body.encode('utf-8')
     sig = signer.sign(binary)
@@ -201,7 +226,7 @@ def sign_external(entry:dict, outdir:str)->dict:
             if type(value) is str else value
         for name, value in jws_header.items() }
     protected = dump_dict(header)
-    payload = dump_dict(entry["payload"])
+    payload = dump_dict(ext["payload"])
     body = protected + '.' + payload
     binary = body.encode('utf-8')
     key = ext.get("key", "")
@@ -245,7 +270,7 @@ def run_tests(config, outdir, signer):
                 resp = requests.get(url, headers=head, verify=False)
             elif method == "POST":
                 ext = "externalAccountBinding"
-                if ext in payload:
+                if isinstance(payload, dict) and ext in payload:
                     payload[ext] = sign_external(entry, outdir)
                 if "jws_header" in entry:
                     head["Content-Type"] = "application/jose+json"
@@ -260,7 +285,7 @@ def run_tests(config, outdir, signer):
             data = {
                 "status_code": resp.status_code,
                 "headers": dict(resp.headers),
-                "body": resp.json() if is_json(resp) else resp.text
+                "body": resp.json() if is_json(resp) and resp.status_code != 204 else resp.text
             }
 
             outpath = os.path.join(outdir, outfile)
@@ -283,6 +308,6 @@ if __name__ == "__main__":
     endpoints = config.get("requests", [])
     outdir = config.get("save_answers_dir")
     pk = b64url_decode(config.get("private_key"))
-    signer = BignSigner(len(pk) * 8)
+    signer = BignSigner(len(pk) * 4)
     signer.setkey(pk)
     run_tests(endpoints, outdir, signer)
