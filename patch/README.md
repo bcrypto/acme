@@ -47,3 +47,9 @@ Start certificate process
 ```
 bash scripts/certbot.sh certonly --email admin@example.com --agree-tos --server http://127.0.0.1:8430/dir --manual --preferred-challenges http -d example.com --key-type bign --elliptic-curve bign-curve256v1
 ```
+
+## Acme-ca-server
+```
+docker compose -f compose.dev.yml build app
+docker compose -f compose.dev.yml up app db
+```

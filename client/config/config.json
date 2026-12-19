@@ -1,10 +1,10 @@
 {
   "save_answers_dir": "output",
   "private_key": "AQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
-  "public_key": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAL3t785vrpK3BA1MybmDqmdhIujulXN3_9Jv-g7i3XNp2srMABv47dLivGGzs0GrsKuP0aD35oKxgXYD5Hr_Jqg",
+  "public_key": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACTalEEGM8pHlL2CMRmOZF4XYPWUaPJ5Fyf1hb7PPz3aw",
   "requests": [
     {
-      "endpoint": "http://localhost:8430/dir",
+      "endpoint": "http://localhost:8080/acme/directory",
       "method": "GET",
       "payload": null,
       "outfile": "directory.json"
@@ -23,21 +23,20 @@
       "endpoint": "{newAccount}",
       "method": "POST",
       "jws_header": {
-        "alg":"BIGNS256",
+        "alg":"BIGNS128",
         "jwk": {
           "kty": "OKP",
-          "crv": "BIGNS256", 
-          "x": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAL3t785vrpK3BA1MybmDqmdhIujulXN3_9Jv-g7i3XNp2srMABv47dLivGGzs0GrsKuP0aD35oKxgXYD5Hr_Jqg"
+          "crv": "BIGNS128", 
+          "x": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACTalEEGM8pHlL2CMRmOZF4XYPWUaPJ5Fyf1hb7PPz3aw"
         },
         "nonce":"{nonce}",
         "url":"{newAccount}"
       },
       "payload": {
         "contact": [
-          "mailto:cert-admin@example.org",
           "mailto:admin@example.org"
         ],
-        "termsOfServiceAgreeed": true,
+        "termsOfServiceAgreed": true,
         "externalAccountBinding": {
           "protected": {
             "alg": "hmac-hbelt",
@@ -46,8 +45,8 @@
           },
           "payload": {
             "kty": "OKP",
-            "crv": "BIGNS256", 
-            "x": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAL3t785vrpK3BA1MybmDqmdhIujulXN3_9Jv-g7i3XNp2srMABv47dLivGGzs0GrsKuP0aD35oKxgXYD5Hr_Jqg"
+            "crv": "BIGNS128", 
+            "x": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACTalEEGM8pHlL2CMRmOZF4XYPWUaPJ5Fyf1hb7PPz3aw"
           },
           "key": "AQAAAAAAAAAAAAAAAAAAAA"
         }
@@ -66,14 +65,13 @@
       "endpoint": "{id}",
       "method": "POST",
       "jws_header": {
-        "alg":"BIGNS256",
+        "alg":"BIGNS128",
         "kid":"{id}",
         "nonce":"{nonce}",
         "url":"{id}"
       },
       "payload": {
         "contact": [
-          "mailto:cert-admin@example.org",
           "mailto:admin@example.org"
         ]
       },
@@ -82,7 +80,7 @@
         "jsonpath": "headers.Location"
       },
       "nonce": {
-        "file": "nonce.json",
+        "file": "account.json",
         "jsonpath": "headers.Replay-Nonce"
       },
       "outfile": "id.json"
@@ -91,7 +89,7 @@
       "endpoint": "{newOrder}",
       "method": "POST",
       "jws_header": {
-        "alg":"BIGNS256",
+        "alg":"BIGNS128",
         "kid":"{id}",
         "nonce":"{nonce}",
         "url":"{newOrder}"
@@ -100,9 +98,7 @@
         "identifiers": [
           { "type": "dns", "value": "www.example.org" },
           { "type": "dns", "value": "example.org" }
-        ],
-        "notBefore": "2016-01-01T00:04:00+04:00",
-        "notAfter": "2016-01-08T00:04:00+04:00"
+        ]
       },
       "id": {
         "file": "account.json",
@@ -113,7 +109,7 @@
         "jsonpath": "body.newOrder"
       },
       "nonce": {
-        "file": "nonce.json",
+        "file": "id.json",
         "jsonpath": "headers.Replay-Nonce"
       },
       "outfile": "newOrder.json"
@@ -122,19 +118,12 @@
       "endpoint": "{orderId}",
       "method": "POST",
       "jws_header": {
-        "alg":"BIGNS256",
+        "alg":"BIGNS128",
         "kid":"{id}",
         "nonce":"{nonce}",
         "url":"{orderId}"
       },
-      "payload": {
-        "identifiers": [
-          { "type": "dns", "value": "www.example.org" },
-          { "type": "dns", "value": "example.org" }
-        ],
-        "notBefore": "2016-01-01T00:04:00+04:00",
-        "notAfter": "2016-01-08T00:04:00+04:00"
-      },
+      "payload": "",
       "id": {
         "file": "account.json",
         "jsonpath": "headers.Location"
@@ -144,7 +133,7 @@
         "jsonpath": "headers.Location"
       },
       "nonce": {
-        "file": "nonce.json",
+        "file": "newOrder.json",
         "jsonpath": "headers.Replay-Nonce"
       },
       "outfile": "order.json"
@@ -153,7 +142,7 @@
       "endpoint": "{auth}",
       "method": "POST",
       "jws_header": {
-        "alg":"BIGNS256",
+        "alg":"BIGNS128",
         "kid":"{id}",
         "nonce":"{nonce}",
         "url":"{auth}"
@@ -168,7 +157,7 @@
         "jsonpath": "body.authorizations[0]"
       },
       "nonce": {
-        "file": "nonce.json",
+        "file": "order.json",
         "jsonpath": "headers.Replay-Nonce"
       },
       "outfile": "auth.json"
@@ -177,7 +166,7 @@
       "endpoint": "{auth0}",
       "method": "POST",
       "jws_header": {
-        "alg":"BIGNS256",
+        "alg":"BIGNS128",
         "kid":"{id}",
         "nonce":"{nonce}",
         "url":"{auth0}"
@@ -192,7 +181,7 @@
         "jsonpath": "body.challenges[0].url"
       },
       "nonce": {
-        "file": "nonce.json",
+        "file": "auth.json",
         "jsonpath": "headers.Replay-Nonce"
       },
       "outfile": "auth0.json"
@@ -201,7 +190,7 @@
       "endpoint": "{fin}",
       "method": "POST",
       "jws_header": {
-        "alg":"BIGNS256",
+        "alg":"BIGNS128",
         "kid":"{id}",
         "nonce":"{nonce}",
         "url":"{fin}"
@@ -218,7 +207,7 @@
         "jsonpath": "body.finalize"
       },
       "nonce": {
-        "file": "nonce.json",
+        "file": "auth0.json",
         "jsonpath": "headers.Replay-Nonce"
       },
       "outfile": "fin.json"
@@ -227,7 +216,7 @@
       "endpoint": "{cert}",
       "method": "POST",
       "jws_header": {
-        "alg":"BIGNS256",
+        "alg":"BIGNS128",
         "kid":"{id}",
         "nonce":"{nonce}",
         "url":"{cert}"
@@ -242,7 +231,7 @@
         "jsonpath": "body.certificate"
       },
       "nonce": {
-        "file": "nonce.json",
+        "file": "fin.json",
         "jsonpath": "headers.Replay-Nonce"
       },
       "outfile": "cert.json"
@@ -251,7 +240,7 @@
       "endpoint": "{revokeCert}",
       "method": "POST",
       "jws_header": {
-        "alg":"BIGNS256",
+        "alg":"BIGNS128",
         "kid":"{id}",
         "nonce":"{nonce}",
         "url":"{revokeCert}"
@@ -266,7 +255,7 @@
         "jsonpath": "body.revokeCert"
       },
       "nonce": {
-        "file": "nonce.json",
+        "file": "cert.json",
         "jsonpath": "headers.Replay-Nonce"
       },
       "outfile": "revoke.json"
@@ -275,7 +264,7 @@
       "endpoint": "{newAuthz}",
       "method": "POST",
       "jws_header": {
-        "alg":"BIGNS256",
+        "alg":"BIGNS128",
         "kid":"{id}",
         "nonce":"{nonce}",
         "url":"{newAuthz}"
@@ -292,7 +281,7 @@
         "jsonpath": "body.newAuthz"
       },
       "nonce": {
-        "file": "nonce.json",
+        "file": "revoke.json",
         "jsonpath": "headers.Replay-Nonce"
       },
       "outfile": "newAuthz.json"
@@ -301,7 +290,7 @@
       "endpoint": "{keyChange}",
       "method": "POST",
       "jws_header": {
-        "alg":"BIGNS256",
+        "alg":"BIGNS128",
         "kid":"{id}",
         "nonce":"{nonce}",
         "url":"{keyChange}"
@@ -316,19 +305,19 @@
         "jsonpath": "body.keyChange"
       },
       "nonce": {
-        "file": "nonce.json",
+        "file": "newAuthz.json",
         "jsonpath": "headers.Replay-Nonce"
       },
       "outfile": "keyChange.json"
     },
     {
-      "endpoint": "http://localhost:8430/error",
+      "endpoint": "http://localhost:8080/error",
       "method": "POST",
       "jws_header": {
-        "alg":"BIGNS256",
+        "alg":"BIGNS128",
         "kid":"{id}",
         "nonce":"{nonce}",
-        "url":"http://localhost:8430/error"
+        "url":"http://localhost:8080/error"
       },
       "payload": {
         "contact": [

@@ -3,6 +3,16 @@
 Requirements:
 ```bash
 pip install requests
+git clone --recurse-submodules https://github.com/bcrypto/bee2ports.git
+cd bee2ports/bee2
+mkdir build
+cd build
+cmake ..
+make 
+make install
+cd ../..
+swig -python -cpperraswarn -o bee2py/bee2_wrap.c -outdir bee2py bee2.i 
+python3 -m pip install .
 ```
 
 Start:
