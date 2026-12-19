@@ -1,5 +1,54 @@
+diff --git a/acme/src/acme/crypto_util.py b/acme/src/acme/crypto_util.py
+index a58badd..00c387e 100644
+--- a/acme/src/acme/crypto_util.py
++++ b/acme/src/acme/crypto_util.py
+@@ -13,7 +13,7 @@ import sys
+ 
+ from cryptography import x509
+ from cryptography.hazmat.primitives import hashes, serialization
+-from cryptography.hazmat.primitives.asymmetric import dsa, rsa, ec, ed25519, ed448, types
++from cryptography.hazmat.primitives.asymmetric import dsa, rsa, ec, ed25519, ed448, provided, types
+ from cryptography.hazmat.primitives.serialization import Encoding
+ from OpenSSL import crypto
+ 
+@@ -82,8 +82,26 @@ CertificateIssuerPrivateKeyTypesTpl = (
+     ec.EllipticCurvePrivateKey,
+     ed25519.Ed25519PrivateKey,
+     ed448.Ed448PrivateKey,
++    provided.ProviderPrivateKey,
+ )
+ 
++# STB 34.101.45 CSR hashes follow the curve encoded in the public key.
++# SubjectPublicKeyInfo lengths are stable for the three bign curves.
++_BIGN_CSR_HASH_BY_SPKI_LEN = {
++    95: hashes.BeltHash,   # bign-curve256v1, bign-with-hbelt
++    127: hashes.Bash384,   # bign-curve384v1, bign-with-bash384
++    161: hashes.Bash512,   # bign-curve512v1, bign-with-bash512
++}
++
++
++def _csr_signature_hash(private_key):
++    if isinstance(private_key, provided.ProviderPrivateKey):
++        hash_cls = _BIGN_CSR_HASH_BY_SPKI_LEN.get(len(private_key.get_encoded_public_key()))
++        if hash_cls is None:
++            raise ValueError("Unsupported bign public key")
++        return hash_cls()
++    return hashes.SHA256()
++
+ 
+ def make_csr(
+     private_key_pem: bytes,
+@@ -137,7 +155,7 @@ def make_csr(
+             critical=False,
+         )
+ 
+-    csr = builder.sign(private_key, hashes.SHA256())
++    csr = builder.sign(private_key, _csr_signature_hash(private_key))
+     return csr.public_bytes(Encoding.PEM)
+ 
+ 
 diff --git a/certbot/src/certbot/_internal/cli/__init__.py b/certbot/src/certbot/_internal/cli/__init__.py
-index 67932f526..e0b0cec8e 100644
+index 67932f5..e0b0cec 100644
 --- a/certbot/src/certbot/_internal/cli/__init__.py
 +++ b/certbot/src/certbot/_internal/cli/__init__.py
 @@ -317,13 +317,16 @@ def prepare_and_parse_args(plugins: plugins_disco.PluginsRegistry, args: list[st
@@ -21,7 +70,7 @@ index 67932f526..e0b0cec8e 100644
          default=flag_default("elliptic_curve"), help=config_help("elliptic_curve"))
      helpful.add(
 diff --git a/certbot/src/certbot/_internal/client.py b/certbot/src/certbot/_internal/client.py
-index 28054d933..8965923e5 100644
+index 28054d9..ab221ee 100644
 --- a/certbot/src/certbot/_internal/client.py
 +++ b/certbot/src/certbot/_internal/client.py
 @@ -11,12 +11,13 @@ from typing import Optional
@@ -90,8 +139,24 @@ index 28054d933..8965923e5 100644
      acme = create_acme_client(config, key)
      # TODO: add phone?
      regr = perform_registration(acme, config, tos_cb)
+@@ -391,11 +419,11 @@ class Client:
+         # key-type defaults to a list, but we are only handling 1 currently
+         if isinstance(self.config.key_type, list):
+             self.config.key_type = self.config.key_type[0]
+-        if self.config.elliptic_curve and self.config.key_type == 'ecdsa':
++        if self.config.elliptic_curve and self.config.key_type in ('ecdsa', 'bign'):
+             elliptic_curve = self.config.elliptic_curve
+-            self.config.auth_chain_path = "./chain-ecdsa.pem"
+-            self.config.auth_cert_path = "./cert-ecdsa.pem"
+-            self.config.key_path = "./key-ecdsa.pem"
++            self.config.auth_chain_path = f"./chain-{self.config.key_type}.pem"
++            self.config.auth_cert_path = f"./cert-{self.config.key_type}.pem"
++            self.config.key_path = f"./key-{self.config.key_type}.pem"
+         elif self.config.rsa_key_size and self.config.key_type.lower() == 'rsa':
+             key_size = self.config.rsa_key_size
+ 
 diff --git a/certbot/src/certbot/crypto_util.py b/certbot/src/certbot/crypto_util.py
-index 436ab9475..b14a7556f 100644
+index 436ab94..b14a755 100644
 --- a/certbot/src/certbot/crypto_util.py
 +++ b/certbot/src/certbot/crypto_util.py
 @@ -4,6 +4,7 @@
