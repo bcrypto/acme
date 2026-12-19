@@ -53,3 +53,47 @@ bash scripts/certbot.sh certonly --email admin@example.com --agree-tos --server 
 docker compose -f compose.dev.yml build app
 docker compose -f compose.dev.yml up app db
 ```
+
+## Testing for acme.test
+Certbot standalone on this machine fails before the challenge because it cannot bind TCP port 80 without root. The ACME server also always checks `http://<domain>:80/.well-known/acme-challenge/<token>`, so `--http-01-port` alone is not enough.
+
+The server is up at `http://127.0.0.1:8080/acme/directory`. Docker Desktop can publish host port 80 without running certbot as root, and the CA container can reach the host as `host.docker.internal`.
+
+**1. Use a local test domain.**  
+Use a name with a dot, such as `acme.test`. `localhost` is rejected by the server domain check.
+
+Add this to the `app` service in `build/acme_ca_server/compose.dev.yml`, then recreate the app container:
+
+```yaml
+extra_hosts:
+  - "acme.test:host-gateway"
+```
+
+On Docker Desktop, `host-gateway` is the host. Confirm from the container:
+
+```bash
+docker exec acme_ca_server-app-1 getent hosts acme.test
+```
+
+**2. Let certbot listen on an unprivileged port, and put port 80 in front of it.**  
+Activate the virtualenv first. `scripts/certbot.sh` calls `certbot` from `PATH`.
+
+```bash
+. env/bin/activate
+bash scripts/certbot.sh certonly \
+  --email admin@example.com --agree-tos \
+  --server http://127.0.0.1:8080/acme/directory \
+  --standalone --preferred-challenges http \
+  --http-01-port 5002 --http-01-address 0.0.0.0 \
+  -d acme.test \
+  --key-type bign --elliptic-curve bign-curve256v1
+```
+
+While that is waiting, forward port 80 to certbot:
+
+```bash
+docker run --rm --name acme-http01 -p 80:80 btls/bee2evp-py \
+  sh -c 'apk add --no-cache socat >/dev/null && socat TCP-LISTEN:80,fork,reuseaddr TCP:host.docker.internal:5002'
+```
+
+The CA container then fetches `http://acme.test:80/...`, Docker delivers that to the host, and `socat` passes it to certbot on port 5002.

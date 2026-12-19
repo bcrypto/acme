@@ -62,7 +62,8 @@ COPY --from=build /usr/local/bin/ /usr/local/bin/
 
 ENV PATH=/opt/openssl/bin:$PATH \
     LD_LIBRARY_PATH=/opt/openssl/lib \
-    OPENSSL_CONF=/opt/openssl/openssl.cnf
+    OPENSSL_CONF=/opt/openssl/openssl.cnf \
+    SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt
 
 RUN <<'SH'
 set -eu

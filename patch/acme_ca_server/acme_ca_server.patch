@@ -1,13 +1,17 @@
 diff --git a/Dockerfile b/Dockerfile
-index 5fb7592..5a006c0 100644
+index 5fb7592..6c54700 100644
 --- a/Dockerfile
 +++ b/Dockerfile
-@@ -1,14 +1,17 @@
+@@ -1,14 +1,21 @@
 -FROM docker.io/python:3.15.2-alpine3.24
 +FROM btls/bee2evp-py
  
 -RUN adduser --uid 1000 --no-create-home --disabled-password appuser && \
 -    apk update --no-cache
++# bee2evp's OpenSSL keeps its trust store in /opt/openssl, which has no CAs.
++# apk and pip verify HTTPS with that library.
++ENV SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt
++
 +RUN adduser --uid 1000 --no-create-home --disabled-password appuser
  
  WORKDIR /app
@@ -142,10 +146,26 @@ index f8590ea..8aa35ad 100644
      if not settings.ca.enabled:
          raise RuntimeError('internal ca is not enabled (env var CA_ENABLED)! Please provide a custom ca implementation')
 diff --git a/compose.dev.yml b/compose.dev.yml
-index 4331a99..2f3ff37 100644
+index 4331a99..f600362 100644
 --- a/compose.dev.yml
 +++ b/compose.dev.yml
-@@ -22,6 +22,7 @@ services:
+@@ -1,12 +1,11 @@
+ services:
+ 
+   cert_gen:
+-    image: alpine
++    image: btls/bee2evp-py
+     command: >
+       sh -c '
+-        apk add openssl &&
+-        openssl genrsa -out ca.key 4096 &&
+-        openssl req -new -x509 -nodes -days 3650 -subj "/C=DE/O=Demo" -key ca.key -out ca.pem &&
++        openssl genpkey -algorithm bign -pkeyopt params:bign-curve256v1 -out ca.key &&
++        openssl req -new -x509 -nodes -days 3650 -subj "/C=BY/O=Demo" -key ca.key -out ca.pem &&
+         chmod a+rw -R .
+       '
+     volumes:
+@@ -22,6 +21,7 @@ services:
        CA_ENCRYPTION_KEY: Ka7prX3ZqESxa79C3kqWOI1cV979B-x7A7NT5-nU2p0=
        WEB_ENABLE_PUBLIC_LOG: 'True'
        ACME_MAIL_REQUIRED: 'False'
@@ -153,3 +173,21 @@ index 4331a99..2f3ff37 100644
      depends_on:
        db:
          condition: service_started
+@@ -31,6 +31,8 @@ services:
+       - 8080:8080
+     networks:
+       - net
++    extra_hosts:
++      - "acme.test:host-gateway"
+     volumes:
+       - ./app:/app:ro
+       - ./import:/import:ro
+@@ -45,7 +47,7 @@ services:
+     networks:
+       - net
+     volumes:
+-      - ./db:/var/lib/postgresql/data
++      - ./db:/var/lib/postgresql
+     mem_limit: 250m
+ 
+ networks:
