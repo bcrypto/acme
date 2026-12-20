@@ -98,13 +98,29 @@ index fbb46de..99eedce 100644
          if 'none' in jws.allowed_algs:
              raise ValueError('"none" is a forbidden JWS algorithm!')
 diff --git a/app/ca/service.py b/app/ca/service.py
-index f8590ea..8aa35ad 100644
+index f8590ea..8fc0f32 100644
 --- a/app/ca/service.py
 +++ b/app/ca/service.py
-@@ -15,6 +15,24 @@ from cryptography.hazmat.primitives.asymmetric.types import PrivateKeyTypes
+@@ -3,9 +3,11 @@
+ # set env var CA_ENABLED=False when providing a custom ca implementation
+ 
+ import asyncio
++import base64
+ from datetime import datetime, timezone
+ 
+ import db
++import httpx2
+ from acme.certificate.service import SerialNumberConverter
+ from config import settings
+ from cryptography import x509
+@@ -15,6 +17,34 @@ from cryptography.hazmat.primitives.asymmetric.types import PrivateKeyTypes
  
  from .model import SignedCertInfo
  
++# STB 34.101.78: bpki-ct-enroll1-req. The container OpenSSL config does not
++# define the short name bpki-ct-enroll1-req, so the numeric OID is used.
++BPKI_CT_ENROLL1_REQ = '1.2.112.0.2.0.34.101.78.5.1'
++
 +# В Enroll1 субъект готовит запрос самостоятельно.
 +# В Enroll1 аутентификацию субъекта проводит оператор РЦ - ACME.
 +# В Enroll1 запрос заверяет оператор РЦ. Заверение состоит в подписи запроса. Заверяя запрос, подписывающая сторона подтверждает подлинность указанных в нем сведений. Подписанный запрос оформляется как
@@ -113,20 +129,83 @@ index f8590ea..8aa35ad 100644
 +# В Enroll1 отправку выполняет оператор РЦ. Подписанный запрос отправляется УЦ. Перед отправкой запрос конвертуется на открытом ключе УЦ и отправляется в виде контейнера EnvelopedData.
 +# В Enroll1, Enroll2 cертификат конвертуется на открытом ключе отправителя запроса
 +
-+# echo "-- 4 signing CSR($1) by own cert"
-+# openssl cms -sign -signer answers/$1/cert \
-+#   -inkey out/$1/privkey -passin pass:$1$1$1 \
-+#   -in out/$1/csr.der -binary -econtent_type bpki-ct-enroll1-req \
-+#   -out out/$1/signed_csr.der -outform der -nodetach -nosmimecap
-+
-+# echo "-- 5 enveloping Signed(CSR($1)) for CA1"
-+# openssl cms -encrypt -binary -in out/$1/signed_csr.der -inform der \
-+#   -recip out/ca1/cert -belt-cfb256 \
-+#   -out out/$1/enveloped_signed_csr.der -outform der
++async def openssl_cmd(args: list[str], data: bytes) -> bytes:
++    proc = await asyncio.create_subprocess_exec(
++        'openssl', *args,
++        stdin=asyncio.subprocess.PIPE,
++        stdout=asyncio.subprocess.PIPE,
++        stderr=asyncio.subprocess.PIPE,
++    )
++    try:
++        stdout, stderr = await asyncio.wait_for(proc.communicate(data), timeout=10)
++    except TimeoutError:
++        proc.kill()
++        await proc.wait()
++        raise
++    if proc.returncode != 0:
++        raise RuntimeError(stderr.decode(errors='replace'))
++    return stdout
  
  async def sign_csr(csr: x509.CertificateSigningRequest, subject_domain: str, san_domains: list[str]) -> SignedCertInfo:
      """
-@@ -31,7 +49,17 @@ async def sign_csr(csr: x509.CertificateSigningRequest, subject_domain: str, san
+@@ -22,23 +52,74 @@ async def sign_csr(csr: x509.CertificateSigningRequest, subject_domain: str, san
+     subject_domain: the main requested domain name
+     san_domains: the alternative (additional) requested domain names
+     """
+-    if not settings.ca.enabled:
+-        raise RuntimeError('internal ca is not enabled (env var CA_ENABLED)! Please provide a custom ca implementation')
+-
+-    ca_cert, ca_key = await load_active_ca()
+-
+-    cert, cert_chain_pem = await asyncio.to_thread(generate_cert_sync, ca_key=ca_key, ca_cert=ca_cert, csr=csr, subject_domain=subject_domain, san_domains=san_domains)
++    if not settings.ca.enabled and not settings.ca.url:
++        raise ValueError('CA_URL is required when CA_ENABLED is false')
++
++    import_dir = settings.ca.import_dir
++    operator_cert = import_dir / 'opra' / 'cert'
++    operator_key = import_dir / 'opra' / 'privkey'
++    operator_pass = import_dir / 'opra' / 'pass'
++    ca_cert = import_dir / 'ca1' / 'cert'
++    ca_chain = import_dir / 'ca1' / 'chain'
++
++    csr_der = csr.public_bytes(serialization.Encoding.DER)
++    signed = await openssl_cmd([
++        'cms', '-sign', '-binary', '-nodetach', '-nosmimecap',
++        '-econtent_type', BPKI_CT_ENROLL1_REQ,
++        '-signer', str(operator_cert),
++        '-inkey', str(operator_key),
++        '-passin', f'file:{operator_pass}',
++        '-inform', 'DER', '-outform', 'DER',
++    ], csr_der)
++
++    enveloped = await openssl_cmd([
++        'cms', '-encrypt', '-binary', '-belt-cfb256',
++        '-recip', str(ca_cert),
++        '-inform', 'DER', '-outform', 'DER',
++    ], signed)
++
++    url = str(settings.ca.url).rstrip('/') + '/bpki/enroll1'
++    async with httpx2.AsyncClient(timeout=30) as client:
++        response = await client.post(url, content=base64.b64encode(enveloped))
++    if response.status_code != 200:
++        raise RuntimeError(f'Failed to enroll: {response.status_code} {response.text}')
++
++    # Enroll1 returns base64 of EnvelopedData on success and SignedData on error.
++    enveloped_cert = base64.b64decode(response.content)
++    try:
++        cert_der = await openssl_cmd([
++            'cms', '-decrypt', '-binary',
++            '-inkey', str(operator_key),
++            '-passin', f'file:{operator_pass}',
++            '-inform', 'DER', '-outform', 'DER',
++        ], enveloped_cert)
++    except RuntimeError as error:
++        raise RuntimeError(f'CA enrollment failed: {error}') from error
++
++    cert = await asyncio.to_thread(x509.load_der_x509_certificate, cert_der)
++    cert_pem = cert.public_bytes(serialization.Encoding.PEM).decode()
++    chain_pem = await asyncio.to_thread(ca_chain.read_text)
++    cert_chain_pem = cert_pem + chain_pem
  
      return SignedCertInfo(cert=cert, cert_chain_pem=cert_chain_pem)
  
@@ -143,10 +222,34 @@ index f8590ea..8aa35ad 100644
 +# Субъект проверяет тип содержимого и подпись ответа. Тип содержимого должен равняться bpki-ct-resp. Если подпись действительна, то субъект проверяет совпадение указанного в ответе идентификатора requestId с сохраненным идентификатором запроса.
 +# При успешной проверке субъект разбирает статус ответа, т. е. статус отзыва сертификата.
  async def revoke_cert(serial_number: str, revocations: set[tuple[str, datetime]]) -> None:  # pylint: disable=unused-argument
-     if not settings.ca.enabled:
-         raise RuntimeError('internal ca is not enabled (env var CA_ENABLED)! Please provide a custom ca implementation')
+-    if not settings.ca.enabled:
+-        raise RuntimeError('internal ca is not enabled (env var CA_ENABLED)! Please provide a custom ca implementation')
+-    ca_cert, ca_key = await load_active_ca()
+-    _, crl_pem = await asyncio.to_thread(build_crl_sync, ca_key=ca_key, ca_cert=ca_cert, revocations=revocations)
+-    async with db.transaction() as sql:
+-        await sql.exec("""update cas set crl_pem = $1 where active = true""", crl_pem)
++    if not settings.ca.enabled and not settings.ca.url:
++        raise ValueError('CA_URL is required when CA_ENABLED is false')
++    #_, crl_pem = await asyncio.to_thread(build_crl_sync, ca_key=ca_key, ca_cert=ca_cert, revocations=revocations)
++    #async with db.transaction() as sql:
++    #    await sql.exec("""update cas set crl_pem = $1 where active = true""", crl_pem)
+ 
+ 
+ async def load_active_ca():
+diff --git a/app/config.py b/app/config.py
+index 28a00cb..97df6dd 100644
+--- a/app/config.py
++++ b/app/config.py
+@@ -23,6 +23,7 @@ class WebSettings(BaseSettings):
+ 
+ class CaSettings(BaseSettings):
+     enabled: bool = True
++    url: AnyHttpUrl | None = None
+     cert_lifetime: timedelta = timedelta(days=60)
+     crl_lifetime: timedelta = timedelta(days=7)
+     cert_cdp_enabled: bool = True
 diff --git a/compose.dev.yml b/compose.dev.yml
-index 4331a99..f600362 100644
+index 4331a99..d57a569 100644
 --- a/compose.dev.yml
 +++ b/compose.dev.yml
 @@ -1,12 +1,11 @@
@@ -165,15 +268,16 @@ index 4331a99..f600362 100644
          chmod a+rw -R .
        '
      volumes:
-@@ -22,6 +21,7 @@ services:
+@@ -22,6 +21,8 @@ services:
        CA_ENCRYPTION_KEY: Ka7prX3ZqESxa79C3kqWOI1cV979B-x7A7NT5-nU2p0=
        WEB_ENABLE_PUBLIC_LOG: 'True'
        ACME_MAIL_REQUIRED: 'False'
 +      CA_ENABLED: 'False'
++      CA_URL: http://host.docker.internal:5000
      depends_on:
        db:
          condition: service_started
-@@ -31,6 +31,8 @@ services:
+@@ -31,6 +32,8 @@ services:
        - 8080:8080
      networks:
        - net
@@ -182,7 +286,7 @@ index 4331a99..f600362 100644
      volumes:
        - ./app:/app:ro
        - ./import:/import:ro
-@@ -45,7 +47,7 @@ services:
+@@ -45,7 +48,7 @@ services:
      networks:
        - net
      volumes:
