@@ -123,4 +123,5 @@ bash scripts/certbot.sh certonly \
   --server http://127.0.0.1:8080/acme/directory \
   --standalone --preferred-challenges http \
   --http-01-port 5002 --http-01-address 0.0.0.0
+  --key-type bign --elliptic-curve bign-curve256v1
 ```
