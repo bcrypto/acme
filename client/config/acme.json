@@ -196,7 +196,7 @@
         "url":"{fin}"
       },
       "payload": {
-        "csr": "MIIBPTCBxAIBADBFMQ...FS6aKdZeGsysoCo4H9P"
+        "csr": "MIHzMIGuAgEAMCExCzAJBgNVBAYTAkJZMRIwEAYDVQQDDAlhY21lLnRlc3QwXTAYBgoqcAACACJlLQIBBgoqcAACACJlLQMBA0EAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACTalEEGM8pHlL2CMRmOZF4XYPWUaPJ5Fyf1hb7PPz3a6AnMCUGCSqGSIb3DQEJDjEYMBYwFAYDVR0RBA0wC4IJYWNtZS50ZXN0MA0GCSpwAAIAImUtDAUAAzEAKngsPBmbMskz6c0WggbvLNViMIlGk6SdDKhYZnNGgKo0Hx7kppgmMEaJjZY3S6te"
       },
       "id": {
         "file": "account.json",
@@ -235,104 +235,6 @@
         "jsonpath": "headers.Replay-Nonce"
       },
       "outfile": "cert.json"
-    },
-    {
-      "endpoint": "{revokeCert}",
-      "method": "POST",
-      "jws_header": {
-        "alg":"BIGNS128",
-        "kid":"{id}",
-        "nonce":"{nonce}",
-        "url":"{revokeCert}"
-      },
-      "payload": "",
-      "id": {
-        "file": "account.json",
-        "jsonpath": "headers.Location"
-      },
-      "revokeCert": {
-        "file": "directory.json",
-        "jsonpath": "body.revokeCert"
-      },
-      "nonce": {
-        "file": "cert.json",
-        "jsonpath": "headers.Replay-Nonce"
-      },
-      "outfile": "revoke.json"
-    },
-    {
-      "endpoint": "{newAuthz}",
-      "method": "POST",
-      "jws_header": {
-        "alg":"BIGNS128",
-        "kid":"{id}",
-        "nonce":"{nonce}",
-        "url":"{newAuthz}"
-      },
-      "payload": {
-        "identifier": {"type": "dns", "value": "www.acme.test"}
-      },
-      "id": {
-        "file": "account.json",
-        "jsonpath": "headers.Location"
-      },
-      "newAuthz": {
-        "file": "directory.json",
-        "jsonpath": "body.newAuthz"
-      },
-      "nonce": {
-        "file": "revoke.json",
-        "jsonpath": "headers.Replay-Nonce"
-      },
-      "outfile": "newAuthz.json"
-    },
-    {
-      "endpoint": "{keyChange}",
-      "method": "POST",
-      "jws_header": {
-        "alg":"BIGNS128",
-        "kid":"{id}",
-        "nonce":"{nonce}",
-        "url":"{keyChange}"
-      },
-      "payload": "JWS(newKey)",
-      "id": {
-        "file": "account.json",
-        "jsonpath": "headers.Location"
-      },
-      "keyChange": {
-        "file": "directory.json",
-        "jsonpath": "body.keyChange"
-      },
-      "nonce": {
-        "file": "newAuthz.json",
-        "jsonpath": "headers.Replay-Nonce"
-      },
-      "outfile": "keyChange.json"
-    },
-    {
-      "endpoint": "http://localhost:8080/error",
-      "method": "POST",
-      "jws_header": {
-        "alg":"BIGNS128",
-        "kid":"{id}",
-        "nonce":"{nonce}",
-        "url":"http://localhost:8080/error"
-      },
-      "payload": {
-        "contact": [
-          "mailto:admin@acme.test"
-        ]
-      },
-      "id": {
-        "file": "account.json",
-        "jsonpath": "headers.Location"
-      },
-      "nonce": {
-        "file": "nonce.json",
-        "jsonpath": "headers.Replay-Nonce"
-      },
-      "outfile": "error.json"
     }
   ]
 }

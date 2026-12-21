@@ -222,6 +222,7 @@ __marimo__/
 
 # Output folders
 output/
+web/.well-known/acme-challenge
 
 # Build folders
 build/
