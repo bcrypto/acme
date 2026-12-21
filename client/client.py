@@ -1,4 +1,5 @@
 import base64
+import hashlib
 import json
 import os
 import string
@@ -38,6 +39,7 @@ class BignSigner:
                 raise ValueError("Incorrect Bign level")
             self.count = bee2py.sizeTarr_getitem(count, 0)
             bee2py.delete_sizeTarr(count)
+        self.public_key = None
 
     def setkey(self, key: bytes):
         if len(key) * 4 != self.level:
@@ -55,7 +57,18 @@ class BignSigner:
             print(f"Public key: {sbuf}")
             pk = bytes.fromhex(sbuf)
             code = b64url_encode(pk)
+            self.public_key = code
             print(f"Public key (b64): {code}")
+
+    def thumbprint(self) -> str:
+        # RFC 7638: SHA-256 of the canonical public JWK. The ACME server
+        # compares the HTTP-01 body with token + '.' + this value.
+        if not self.public_key:
+            raise ValueError("Public key is not set")
+        curve = {128: "BIGNS128", 192: "BIGNS192", 256: "BIGNS256"}[self.level]
+        jwk = {"crv": curve, "kty": "OKP", "x": self.public_key}
+        canonical = json.dumps(jwk, separators=(",", ":"), sort_keys=True)
+        return b64url_encode(hashlib.sha256(canonical.encode("utf-8")).digest())
 
     def sign(self, value: bytes):
         if bee2py is not None:
@@ -293,6 +306,20 @@ def run_tests(config, outdir, signer):
                 json.dump(data, f, indent=2)
 
             print(f"Saved response to {outpath}")
+
+            
+            if "token_path" in entry:
+                token_path = entry["token_path"]
+                body = data.get("body")
+                challenges = body.get("challenges")
+                for challenge in challenges:
+                    if challenge.get("type") == "http-01":
+                        token = challenge.get("token")
+                        outpath = token_path.replace("TOKEN", token)
+                        key_authorization = f"{token}.{signer.thumbprint()}"
+                        with open(outpath, "w") as f:
+                            f.write(key_authorization)
+                        print(f"Saved key authorization to {outpath}")
 
         except requests.exceptions.RequestException as e:
             print(f"Error requesting {url}: {e}")

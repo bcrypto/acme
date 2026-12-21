@@ -159,7 +159,8 @@
         "file": "order.json",
         "jsonpath": "headers.Replay-Nonce"
       },
-      "outfile": "auth.json"
+      "outfile": "auth.json",
+      "token_path": "../web/.well-known/acme-challenge/TOKEN"
     },
     {
       "endpoint": "{auth0}",
